@@ -1,0 +1,152 @@
+dict keys: 2731, used CJK keys: 1774, missing: 67
+MISSING "强度 {value}"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:156
+MISSING "短期"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:182
+MISSING "中期"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:185
+MISSING "长期"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:188
+MISSING "采纳后回写"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:194
+MISSING "本轮 {count} 个角色独立提议"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:232
+MISSING "正典事件会进入后续推演与写作上下文，是「已经发生过、不能再改」的事实。"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:422
+MISSING "发生在哪一章"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:440
+MISSING "不绑定章节"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:441
+MISSING "由哪条事件引出"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:446
+MISSING "没有父事件"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:448
+MISSING "回写清单"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:494
+MISSING "已回写到角色卡"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:494
+MISSING "尚未回写"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:494
+MISSING "档位保存失败"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:690
+MISSING "正在组织推演…"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:697
+MISSING "{count} 个角色各自提议后聚合；采纳的会写入正典并回写角色。"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:719
+MISSING "逐条裁决：采纳的会写入正典事件流并回写角色。"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:720
+MISSING "已回写 {count} 个角色的状态 / 认知 / 记忆。"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:763
+MISSING "回写清单里的角色在本作品里找不到，事件已登记但未改角色卡。"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:765
+MISSING "已回写角色"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:842
+MISSING "没有需要回写的角色"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:842
+MISSING "已更新：{names}"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:844
+MISSING "找不到这些角色：{names}"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:846
+MISSING "回写失败"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:852
+MISSING "从「{title}」之后继续推：世界会怎么走？"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:859
+MISSING "作者在推演面板手动注入"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:873
+MISSING "已注入一条认知"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:878
+MISSING "注入失败"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:883
+MISSING "未绑定章节"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:896
+MISSING "干预档位"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:916
+MISSING "绑定章节（可选）"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:931
+MISSING "全书级"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:932
+MISSING "并排中"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:942
+MISSING "并排对比"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:942
+MISSING "从这个节点重推"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:948
+MISSING "{count} 条正典事件"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1015
+MISSING "起因"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1051
+MISSING "（父事件已删除）"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1051
+MISSING "回写"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1074
+MISSING "已写入角色卡"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1074
+MISSING "待回写"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1074
+MISSING "回写到角色"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1082
+MISSING "从此节点重推"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1091
+MISSING "规则版筛选：看因果显著性、认知是否被戳破、伏笔是否欠账、张力是否停滞。分数只用来排序，采不采纳仍由你判断。"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1110
+MISSING "最近 3 条事件都没有改变任何角色，也没有留下后果——可能是在原地打转。试着加一条催化指令，或换一批角色上场。"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1114
+MISSING "欠账的伏笔"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1119
+MISSING "还没有够分量的节点"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1135
+MISSING "采纳几条事件、或给事件补上世界变化与角色回写后，这里会标出值得展开的节点。"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1136
+MISSING "分数 {score}"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1143
+MISSING "可展开方向"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1154
+MISSING "还没有角色卡"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1187
+MISSING "先建角色，登记显性目标与隐性层（自我叙事 / 恐惧 / 执念 / 偏差），逐角色提议才有依据。"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1188
+MISSING "关注"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1200
+MISSING "处境"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1203
+MISSING "偏差"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1210
+MISSING "还没有登记任何认知"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1219
+MISSING "记忆"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1223
+MISSING "注入一条认知"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1232
+MISSING "如：税关的来意"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1241
+MISSING "他以为的内容"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1244
+MISSING "确信度"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1249
+MISSING "写入认知"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1261
+MISSING "「{title}」会从事件流中移除，后续推演与上下文不再把它当作已成立事实。已回写的角色卡不会自动回滚。此操作不可撤销。"  <- src\xxzztai\components\emergence\EmergencePanel.tsx:1364
+MISSING "谨慎：每轮让最多 4 个角色各自提议，候选逐条裁决，最慢也最有信息量。"  <- src\xxzztai\components\settings\ContextSection.tsx:205
+MISSING "放开：单次推演，省掉逐角色调用；适合快速试方向，角色自主性会弱一些。"  <- src\xxzztai\components\settings\ContextSection.tsx:207
+MISSING "均衡：最多 3 个角色各自提议后聚合，面板默认并排对比候选。"  <- src\xxzztai\components\settings\ContextSection.tsx:208
+server messages without an English entry: 1
+MISSING "起点事件不存在或不属于该作品"  <- src/xxzztai/lib/ai/engine.ts:1224
+client UI strings without an English entry: 71
+MISSING "节点"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:59
+MISSING "逐角色提议（最多 4 人）+ 逐条裁决"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:66
+MISSING "逐角色提议（最多 3 人）+ 并排对比"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:67
+MISSING "单次推演 + 快捷采纳，省掉逐角色调用"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:68
+MISSING "强度 {value}"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:156
+MISSING "短期"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:182
+MISSING "中期"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:185
+MISSING "长期"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:188
+MISSING "采纳后回写"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:194
+MISSING "本轮 {count} 个角色独立提议"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:232
+MISSING "正典事件会进入后续推演与写作上下文，是「已经发生过、不能再改」的事实。"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:422
+MISSING "发生在哪一章"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:440
+MISSING "不绑定章节"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:441
+MISSING "由哪条事件引出"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:446
+MISSING "没有父事件"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:448
+MISSING "回写清单"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:494
+MISSING "已回写到角色卡"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:494
+MISSING "尚未回写"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:494
+MISSING "档位保存失败"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:690
+MISSING "正在组织推演…"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:697
+MISSING "{count} 个角色各自提议后聚合；采纳的会写入正典并回写角色。"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:719
+MISSING "逐条裁决：采纳的会写入正典事件流并回写角色。"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:720
+MISSING "已回写 {count} 个角色的状态 / 认知 / 记忆。"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:763
+MISSING "回写清单里的角色在本作品里找不到，事件已登记但未改角色卡。"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:765
+MISSING "已回写角色"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:842
+MISSING "没有需要回写的角色"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:842
+MISSING "已更新：{names}"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:844
+MISSING "找不到这些角色：{names}"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:846
+MISSING "回写失败"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:852
+MISSING "从「{title}」之后继续推：世界会怎么走？"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:859
+MISSING "作者在推演面板手动注入"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:873
+MISSING "已注入一条认知"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:878
+MISSING "注入失败"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:883
+MISSING "未绑定章节"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:896
+MISSING "干预档位"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:916
+MISSING "绑定章节（可选）"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:931
+MISSING "全书级"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:932
+MISSING "并排中"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:942
+MISSING "并排对比"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:942
+MISSING "从这个节点重推"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:948
+MISSING "{count} 条正典事件"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1015
+MISSING "起因"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1051
+MISSING "（父事件已删除）"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1051
+MISSING "回写"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1074
+MISSING "已写入角色卡"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1074
+MISSING "待回写"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1074
+MISSING "回写到角色"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1082
+MISSING "从此节点重推"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1091
+MISSING "规则版筛选：看因果显著性、认知是否被戳破、伏笔是否欠账、张力是否停滞。分数只用来排序，采不采纳仍由你判断。"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1110
+MISSING "最近 3 条事件都没有改变任何角色，也没有留下后果——可能是在原地打转。试着加一条催化指令，或换一批角色上场。"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1114
+MISSING "欠账的伏笔"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1119
+MISSING "还没有够分量的节点"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1135
+MISSING "采纳几条事件、或给事件补上世界变化与角色回写后，这里会标出值得展开的节点。"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1136
+MISSING "分数 {score}"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1143
+MISSING "可展开方向"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1154
+MISSING "还没有角色卡"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1187
+MISSING "先建角色，登记显性目标与隐性层（自我叙事 / 恐惧 / 执念 / 偏差），逐角色提议才有依据。"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1188
+MISSING "关注"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1200
+MISSING "处境"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1203
+MISSING "偏差"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1210
+MISSING "还没有登记任何认知"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1219
+MISSING "记忆"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1223
+MISSING "注入一条认知"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1232
+MISSING "如：税关的来意"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1241
+MISSING "他以为的内容"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1244
+MISSING "确信度"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1249
+MISSING "写入认知"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1261
+MISSING "「{title}」会从事件流中移除，后续推演与上下文不再把它当作已成立事实。已回写的角色卡不会自动回滚。此操作不可撤销。"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1364
+MISSING "谨慎：每轮让最多 4 个角色各自提议，候选逐条裁决，最慢也最有信息量。"  <- src/xxzztai/components/settings/ContextSection.tsx:205
+MISSING "放开：单次推演，省掉逐角色调用；适合快速试方向，角色自主性会弱一些。"  <- src/xxzztai/components/settings/ContextSection.tsx:207
+MISSING "均衡：最多 3 个角色各自提议后聚合，面板默认并排对比候选。"  <- src/xxzztai/components/settings/ContextSection.tsx:208
+hardcoded Chinese in JSX text: 9
+JSX "{effect.state ? <span>：状态 → {effect.state}</span> : null}"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:118
+JSX "：认知〔{tr(COGNITION_CERTAINTY_LABEL[effect.cognition.certainty])}〕"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:121
+JSX "：记忆〔{tr(MEMORY_KIND_LABEL[effect.memory.kind])} w{effect.memory.weight}〕{effect.memory.content}"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:127
+JSX "{proposal.intent ? <span>：想 {proposal.intent}</span> : null}"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:240
+JSX "{proposal.action ? <span>；打算 {proposal.action}</span> : null}"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:241
+JSX "{proposal.cost ? <span>；愿付出 {proposal.cost}</span> : null}"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:242
+JSX "{proposal.blindSpot ? <span>；盲点 {proposal.blindSpot}</span> : null}"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:243
+JSX "：{tr(FORESHADOW_PRIORITY_LABEL[gap.foreshadow.priority])}，已过 {gap.gap} 章"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1125
+JSX "（阈值 {gap.limit}）"  <- src/xxzztai/components/emergence/EmergencePanel.tsx:1126
