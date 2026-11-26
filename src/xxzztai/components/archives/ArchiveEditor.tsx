@@ -2,8 +2,9 @@
 
 /**
  * 手动编辑本章档案
- * 契约没有 PATCH /api/archives/[id]，因此保存走 POST /api/archives（按 chapterId upsert）。
- * 手动编辑后 generatedBy 记为 manual，状态与来源章节字数沿用原档案。
+ * 保存走 POST /api/archives：带 archive.id 优先按档案命中（章节被删、chapterId 为 null 时也不会重复新建），
+ * 没带 id 才按 chapterId upsert。
+ * 手动编辑后 generatedBy 记为 manual、状态回到 fresh：作者校订就是「这条档案的最终事实」，不再显示过期横幅。
  */
 import * as React from "react";
 import { Plus, Trash2 } from "lucide-react";
@@ -11,6 +12,7 @@ import { Button, Input, Sheet, Textarea, useToast } from "@/components/ui/kit";
 import { apiPost, notifyDataChanged } from "@/lib/client/api";
 import type {
   ArchiveConflict,
+  Chapter,
   CharacterState,
   LedgerEntry,
   StoryArchive,
@@ -105,6 +107,7 @@ export function ArchiveEditor({
   open,
   novelId,
   archive,
+  chapter,
   onClose,
   onSaved,
   inline = false,
@@ -112,6 +115,8 @@ export function ArchiveEditor({
   open: boolean;
   novelId: string;
   archive: StoryArchive | null;
+  /** 当前章节：用来同步档案标题与全书章号（章节可能已改名） */
+  chapter?: Chapter;
   onClose: () => void;
   onSaved: (saved: StoryArchive) => void;
   inline?: boolean;
@@ -135,12 +140,12 @@ export function ArchiveEditor({
     setSaving(true);
     try {
       const saved = await apiPost<StoryArchive>(`/api/archives`, {
+        id: archive.id,
         novelId,
         chapterId: archive.chapterId,
-        chapterTitle: archive.chapterTitle,
-        orderIndex: archive.orderIndex,
+        chapterTitle: chapter?.title || archive.chapterTitle,
         ...draft,
-        status: archive.status,
+        status: "fresh",
         sourceWordCount: archive.sourceWordCount,
         generatedBy: "manual",
         model: archive.model,
@@ -283,7 +288,7 @@ export function ArchiveEditor({
       <section className="space-y-2">
         <div>
           <h4 className="text-[14px] font-medium text-ink">{tr("待确认冲突")}</h4>
-          <p className="text-[11px] text-ink-3">{tr("主题 · 冲突说明；保存后仍以 API 数据为准。")}</p>
+          <p className="text-[11px] text-ink-3">{tr("主题 · 冲突说明；在详情页裁决过的条目会保留「按档案 / 按正文」的裁决状态。")}</p>
         </div>
         <RowsEditor<ArchiveConflict>
           rows={draft.conflicts}

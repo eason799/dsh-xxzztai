@@ -515,12 +515,19 @@ export function assembleContext(input: AssembledContextInput): AssembledContext 
   }
 
   // 4. 故事档案（按章抽取的事实）
+  //    过滤一律按 chapterId 反解全书序号：档案里存的 order_index 只是写入时的快照，
+  //    插章/移动/拆卷之后会和真实阅读序脱节（漏掉最近几章，或把本章自己的档案也塞进来）。
   if (config.includeArchives && chapterIndex !== null) {
+    const chapterIndexById = new Map(chapters.map((ref) => [ref.chapter.id, ref.index]));
     const archives = listArchives(novelId)
-      .filter((archive) => archive.orderIndex < chapterIndex)
+      .flatMap((archive) => {
+        const index = archive.chapterId ? chapterIndexById.get(archive.chapterId) : undefined;
+        return index !== undefined && index < chapterIndex ? [{ archive, index }] : [];
+      })
+      .sort((left, right) => left.index - right.index)
       .slice(-Math.max(1, config.archiveDepth));
-    const blocks = archives.map((archive) => {
-      const lines: string[] = [`【第${archive.orderIndex}章《${archive.chapterTitle}》档案】`];
+    const blocks = archives.map(({ archive, index }) => {
+      const lines: string[] = [`【第${index}章《${archive.chapterTitle}》档案】`];
       if (archive.chapterSummary) lines.push(archive.chapterSummary);
       if (archive.characterStates.length) {
         lines.push(`角色状态：${archive.characterStates.map((item) => `${item.name}—${item.state}${item.changes ? `（${item.changes}）` : ""}`).join("；")}`);
@@ -770,7 +777,10 @@ function resolveMention(
     case "archive": {
       const archive = lookups.archives.get(mention.id);
       if (!archive) return "";
-      return `- 第${archive.orderIndex}章《${archive.chapterTitle}》档案：${preview(archive.chapterSummary, 200)}`;
+      const index = archive.chapterId
+        ? chapters.find((ref) => ref.chapter.id === archive.chapterId)?.index ?? archive.orderIndex
+        : archive.orderIndex;
+      return `- 第${index}章《${archive.chapterTitle}》档案：${preview(archive.chapterSummary, 200)}`;
     }
     case "foreshadow": {
       const foreshadow = lookups.foreshadows.get(mention.id);

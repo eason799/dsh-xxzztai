@@ -19,7 +19,7 @@ import {
   Users,
 } from "lucide-react";
 import { Badge, Button, Card, ConfirmDialog, Sheet, useToast } from "@/components/ui/kit";
-import { apiDelete, notifyDataChanged } from "@/lib/client/api";
+import { apiDelete, apiPatch, notifyDataChanged } from "@/lib/client/api";
 import { useT } from "@/lib/i18n";
 import { ARCHIVE_STATUS_LABEL, type Chapter, type StoryArchive } from "@/lib/types";
 import { cn, formatRelativeTime, formatWords } from "@/lib/ui/cn";
@@ -62,11 +62,13 @@ export function ArchiveDetail({
   const [deleting, setDeleting] = React.useState(false);
   const [extracting, setExtracting] = React.useState(false);
   const [markSheetOpen, setMarkSheetOpen] = React.useState(false);
+  const [marking, setMarking] = React.useState(false);
   const abortRef = React.useRef<AbortController | null>(null);
 
   React.useEffect(() => () => abortRef.current?.abort(), []);
 
   const stale = archive.status === "stale";
+  const pendingConflicts = archive.conflicts.filter((item) => (item.resolution ?? "pending") === "pending");
 
   const reextract = async () => {
     if (!archive.chapterId) {
@@ -124,16 +126,30 @@ export function ArchiveDetail({
     }
   };
 
-  const markConflict = (choice: "archive" | "chapter") => {
+  const markConflict = async (choice: "archive" | "chapter") => {
+    if (marking) return;
     setMarkSheetOpen(false);
-    toast({
-      title: choice === "archive" ? tr("已标记：保留档案记录") : tr("已标记：改为以正文为准"),
-      description:
-        choice === "archive"
-          ? tr("档案会保留这条记录。请同步修改正文，让正文与档案一致；之后重新提取也不会覆盖你手动改过的内容。")
-          : tr("请点「编辑」改正档案里的这一条。手动改过的档案在重新提取时会被保留，所以只改正文不会自动纠正它。"),
-      tone: "default",
-    });
+    setMarking(true);
+    try {
+      // 裁决要落库：只弹 toast 的话，下次重新提取又会被当成待确认，作者会以为自己的裁决没生效
+      const resolvedAt = new Date().toISOString();
+      const conflicts = archive.conflicts.map((item) => ({ ...item, resolution: choice, resolvedAt }));
+      await apiPatch(`/api/archives/${archive.id}`, { conflicts });
+      notifyDataChanged("archives");
+      onChanged();
+      toast({
+        title: choice === "archive" ? tr("已标记：保留档案记录") : tr("已标记：改为以正文为准"),
+        description:
+          choice === "archive"
+            ? tr("档案会保留这条记录。请同步修改正文，让正文与档案一致；之后重新提取也不会覆盖你手动改过的内容。")
+            : tr("请点「编辑」改正档案里的这一条。手动改过的档案在重新提取时会被保留，所以只改正文不会自动纠正它。"),
+        tone: "default",
+      });
+    } catch (err) {
+      toast({ title: tr("标记失败"), description: err instanceof Error ? err.message : String(err), tone: "error" });
+    } finally {
+      setMarking(false);
+    }
   };
 
   const editor = (
@@ -141,6 +157,7 @@ export function ArchiveDetail({
       open={editorOpen}
       novelId={novelId}
       archive={archive}
+      chapter={chapter}
       inline={inFloat}
       onClose={() => setEditorOpen(false)}
       onSaved={onChanged}
@@ -218,24 +235,40 @@ export function ArchiveDetail({
         <div className="rounded-md border border-line bg-surface">
           <div className="flex flex-wrap items-center gap-2 border-b border-line px-3.5 py-2.5">
             <AlertTriangle className="size-4 shrink-0 text-danger" />
-            <span className="text-[12.5px] font-medium text-ink">{tr("待确认冲突 {count} 项", { count: archive.conflicts.length })}</span>
+            <span className="text-[12.5px] font-medium text-ink">
+              {pendingConflicts.length > 0
+                ? tr("待确认冲突 {count} 项", { count: pendingConflicts.length })
+                : tr("冲突已全部裁决")}
+            </span>
             <span className="text-[11px] text-ink-3">{tr("档案与正文表述不一致，需要人来裁决，AI 不自行取舍。")}</span>
-            <Button variant="ghost" size="sm" className="ml-auto text-ink-3" onClick={() => setMarkSheetOpen(true)}>
+            <Button variant="ghost" size="sm" className="ml-auto text-ink-3" loading={marking} onClick={() => setMarkSheetOpen(true)}>
               {tr("查看处理方式")}
             </Button>
           </div>
           <div className="divide-y divide-line">
-            {archive.conflicts.map((conflict, index) => (
-              <div key={index} className="px-3.5 py-2.5">
-                <div className="flex items-start gap-2">
-                  <Badge tone="danger">{tr("待确认")}</Badge>
-                  <div className="min-w-0">
-                    <p className="text-[12.5px] font-medium text-ink">{conflict.topic || tr("未命名冲突")}</p>
-                    <p className="mt-0.5 whitespace-pre-wrap text-[12px] leading-relaxed text-ink-2">{conflict.detail}</p>
+            {archive.conflicts.map((conflict, index) => {
+              const resolution = conflict.resolution ?? "pending";
+              return (
+                <div key={index} className="px-3.5 py-2.5">
+                  <div className="flex items-start gap-2">
+                    <Badge tone={resolution === "pending" ? "danger" : resolution === "archive" ? "jade" : "gold"}>
+                      {resolution === "pending" ? tr("待确认") : resolution === "archive" ? tr("按档案") : tr("按正文")}
+                    </Badge>
+                    <div className="min-w-0">
+                      <p className="text-[12.5px] font-medium text-ink">{conflict.topic || tr("未命名冲突")}</p>
+                      <p className="mt-0.5 whitespace-pre-wrap text-[12px] leading-relaxed text-ink-2">{conflict.detail}</p>
+                      {resolution !== "pending" ? (
+                        <p className="mt-1 text-[11px] text-ink-3">
+                          {resolution === "archive"
+                            ? tr("已登记：按档案事实继续写，记得回头改正文。")
+                            : tr("已登记：以正文为准，请点「编辑」修正档案这一条。")}
+                        </p>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       ) : null}
@@ -373,28 +406,36 @@ export function ArchiveDetail({
           <p className="text-[12.5px] leading-relaxed text-ink-2">
             {tr("档案与正文冲突时，程序不替你做判断。两种处理方式都只做登记，不会自动改稿：")}
           </p>
-          <button
-            type="button"
-            onClick={() => markConflict("archive")}
-            className="w-full rounded-md border border-line bg-surface px-3.5 py-3 text-left transition-colors hover:border-line-strong hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
-          >
-            <p className="text-[13px] font-medium text-ink">{tr("保留档案记录")}</p>
-            <p className="mt-1 text-[11.5px] leading-relaxed text-ink-3">
-              {tr("认定档案是对的：后续按档案事实继续写，回头再决定是否修正正文。")}
-            </p>
-          </button>
-          <button
-            type="button"
-            onClick={() => markConflict("chapter")}
-            className="w-full rounded-md border border-line bg-surface px-3.5 py-3 text-left transition-colors hover:border-line-strong hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
-          >
-            <p className="text-[13px] font-medium text-ink">{tr("改为以正文依据")}</p>
-            <p className="mt-1 text-[11.5px] leading-relaxed text-ink-3">
-              {tr("认定正文是对的：请手动编辑档案，或改完正文后重新提取，让档案与正文一致。")}
-            </p>
-          </button>
+          {pendingConflicts.length > 0 ? (
+            <>
+              <button
+                type="button"
+                disabled={marking}
+                onClick={() => void markConflict("archive")}
+                className="w-full rounded-md border border-line bg-surface px-3.5 py-3 text-left transition-colors hover:border-line-strong hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-60"
+              >
+                <p className="text-[13px] font-medium text-ink">{tr("保留档案记录")}</p>
+                <p className="mt-1 text-[11.5px] leading-relaxed text-ink-3">
+                  {tr("认定档案是对的：后续按档案事实继续写，回头再决定是否修正正文。")}
+                </p>
+              </button>
+              <button
+                type="button"
+                disabled={marking}
+                onClick={() => void markConflict("chapter")}
+                className="w-full rounded-md border border-line bg-surface px-3.5 py-3 text-left transition-colors hover:border-line-strong hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-60"
+              >
+                <p className="text-[13px] font-medium text-ink">{tr("改为以正文为准")}</p>
+                <p className="mt-1 text-[11.5px] leading-relaxed text-ink-3">
+                  {tr("认定正文是对的：请手动编辑档案，或改完正文后重新提取，让档案与正文一致。")}
+                </p>
+              </button>
+            </>
+          ) : (
+            <p className="text-[12.5px] leading-relaxed text-ink-2">{tr("冲突已全部裁决")}</p>
+          )}
           <p className="text-[11px] leading-relaxed text-ink-3">
-            {tr("当前版本冲突项只做红色标记与说明，档案数据始终以接口返回为准。")}
+            {tr("裁决会写进这份档案；已裁决的条目在重新提取时保留裁决状态，不会被新冲突覆盖。")}
           </p>
         </div>
       </Sheet>

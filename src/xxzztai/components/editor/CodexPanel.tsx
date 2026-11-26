@@ -12,6 +12,7 @@ import {
   type Foreshadow,
   type Location,
   type Volume,
+  type WorldCategory,
   type WorldSetting,
   WORLD_IMPORTANCE_LABEL,
 } from "@/lib/types";
@@ -73,7 +74,26 @@ function entryMatches(entry: CodexEntry, keyword: string): boolean {
   if (!keyword) return true;
   if (entry.kind === "character") {
     const c = entry.data;
-    return [c.name, c.identity, c.personality, c.goals, c.currentState, c.aliases.join(" "), c.tags.join(" ")]
+    return [
+      c.name,
+      c.identity,
+      c.personality,
+      c.goals,
+      c.currentState,
+      c.secrets,
+      c.arc,
+      c.speechStyle,
+      c.selfNarrative,
+      c.fear,
+      c.obsession,
+      c.bias,
+      c.hiddenDesire,
+      c.emotion,
+      c.aliases.join(" "),
+      c.tags.join(" "),
+      c.debts.map((debt) => `${debt.target} ${debt.kind} ${debt.content}`).join(" "),
+      c.cognition.map((item) => `${item.topic} ${item.content} ${item.note}`).join(" "),
+    ]
       .join(" ")
       .toLowerCase()
       .includes(keyword);
@@ -142,6 +162,8 @@ export function CodexPanel({ novelId }: CodexPanelProps) {
   const parentIdsOf = React.useCallback((settings: { parentId: string | null }[]) => new Set(settings.map(s=>s.parentId).filter((id):id is string=>!!id)), []);
   const [editing, setEditing] = React.useState<CodexEntry | null>(null);
   const [creatingWorld, setCreatingWorld] = React.useState(false);
+  /** 新建世界观卡的默认分类：「物品」入口建的就是 category=item 的卡 */
+  const [creatingWorldCategory, setCreatingWorldCategory] = React.useState<WorldCategory>("rule");
   const [creatingCharacter, setCreatingCharacter] = React.useState(false);
   const [creatingLocation, setCreatingLocation] = React.useState(false);
   const [creatingForeshadow, setCreatingForeshadow] = React.useState(false);
@@ -155,13 +177,8 @@ export function CodexPanel({ novelId }: CodexPanelProps) {
     void foreshadowsApi.refresh();
   }, [charactersApi.refresh, locationsApi.refresh, worldApi.refresh, foreshadowsApi.refresh]);
 
-  // 浮窗或资料助手保存设定后，同步刷新左栏列表
-  useDataChanged(() => {
-    void charactersApi.refresh();
-    void locationsApi.refresh();
-    void worldApi.refresh();
-    void foreshadowsApi.refresh();
-  });
+  // 浮窗或资料助手保存设定后，同步刷新左栏列表（只认这四类，别的数据变动不白刷）
+  useDataChanged(refreshAll, ["characters", "world", "location", "foreshadows"]);
 
   const keyword = query.trim().toLowerCase();
   const filtered = React.useMemo(() => {
@@ -194,9 +211,10 @@ export function CodexPanel({ novelId }: CodexPanelProps) {
     { key: "foreshadows", title: tr("伏笔"), icon: <ScrollText className="size-3.5" />, entries: filtered.foreshadows, total: foreshadows.length },
   ];
 
-  const openCreate = (kind: CodexEntry["kind"]) => {
+  const openCreate = (kind: CodexEntry["kind"], category?: WorldCategory) => {
     setEditing(null);
     setCreatingWorld(kind === "world");
+    if (kind === "world") setCreatingWorldCategory(category ?? "rule");
     setCreatingCharacter(kind === "character");
     setCreatingLocation(kind === "location");
     setCreatingForeshadow(kind === "foreshadow");
@@ -337,6 +355,7 @@ export function CodexPanel({ novelId }: CodexPanelProps) {
               { label: tr("角色"), icon: <User className="size-3.5" />, onSelect: () => openCreate("character") },
               { label: tr("地点"), icon: <MapPinned className="size-3.5" />, onSelect: () => openCreate("location") },
               { label: tr("设定"), icon: <MapPin className="size-3.5" />, onSelect: () => openCreate("world") },
+              { label: tr("物品"), icon: <Package className="size-3.5" />, onSelect: () => openCreate("world", "item") },
               { label: tr("伏笔"), icon: <ScrollText className="size-3.5" />, onSelect: () => openCreate("foreshadow") },
             ]}
           />
@@ -540,7 +559,7 @@ export function CodexPanel({ novelId }: CodexPanelProps) {
         onSaved={(saved) => handleSaved({ kind: "world", data: saved })}
         onDeleted={handleDeleted}
         presentation="float"
-        defaultCategory="rule"
+        defaultCategory={creatingWorld ? creatingWorldCategory : "rule"}
       />
       <LocationEditor
         open={creatingLocation || editing?.kind === "location"}

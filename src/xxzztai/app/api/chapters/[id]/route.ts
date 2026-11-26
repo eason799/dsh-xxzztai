@@ -48,7 +48,10 @@ export const PATCH = handle<{ id: string }>(async (request, { params }) => {
     const next = repo.updateChapter(params.id, patch);
     if (typeof patch.content === "string" && patch.content !== current.content) {
       repo.markArchiveStale(params.id);
-      repo.markArchivesStaleAfter(current.novelId, current.orderIndex);
+      // 传 chapterId：库里的 order_index 是卷内序号，跨卷比较会错标/漏标
+      repo.markArchivesStaleAfter(current.novelId, params.id);
+    } else if (typeof patch.title === "string" && patch.title !== current.title) {
+      repo.syncArchiveTitle(params.id, patch.title);
     }
     return ok(next);
   });

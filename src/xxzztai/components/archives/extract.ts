@@ -12,6 +12,8 @@ import type { AiStreamEvent, StoryArchive } from "@/lib/types";
 
 export interface ArchiveExtractResult {
   ok: boolean;
+  /** 作者主动中止：调用方不要把它当失败计数或报错（不能靠比中文错误串判断，英文界面会炸） */
+  aborted?: boolean;
   archive?: StoryArchive;
   /** 原档案是作者手动校订的，本次提取保留了这些修改 */
   preservedManual?: boolean;
@@ -38,7 +40,7 @@ export async function extractChapterArchive({
       signal,
     });
   } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") return { ok: false, error: t("已中止") };
+    if (err instanceof DOMException && err.name === "AbortError") return { ok: false, aborted: true, error: t("已中止") };
     console.error("[xxzztai] archive extract failed:", err);
     return { ok: false, error: t("网络错误，提取失败") };
   }
@@ -93,7 +95,7 @@ export async function extractChapterArchive({
       }
     }
   } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") return { ok: false, error: t("已中止") };
+    if (err instanceof DOMException && err.name === "AbortError") return { ok: false, aborted: true, error: t("已中止") };
     console.error("[xxzztai] archive extract stream failed:", err);
     return { ok: false, error: t("读取提取结果时中断") };
   }

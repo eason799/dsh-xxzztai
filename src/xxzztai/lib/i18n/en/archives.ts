@@ -71,11 +71,19 @@ export const archives: Record<string, TranslateValue> = {
   "保留档案记录": "Keep the archive record",
   "认定档案是对的：后续按档案事实继续写，回头再决定是否修正正文。":
     "Treat the archive as right: keep writing from its facts and decide later whether to fix the manuscript.",
-  "改为以正文依据": "Follow the manuscript instead",
+  "改为以正文为准": "Follow the manuscript instead",
   "认定正文是对的：请手动编辑档案，或改完正文后重新提取，让档案与正文一致。":
     "Treat the manuscript as right: edit the archive by hand, or fix the manuscript and re-extract so the two match.",
-  "当前版本冲突项只做红色标记与说明，档案数据始终以接口返回为准。":
-    "In this version, conflicts are only flagged in red with an explanation; archive data always follows the API response.",
+  "裁决会写进这份档案；已裁决的条目在重新提取时保留裁决状态，不会被新冲突覆盖。":
+    "Rulings are written into this archive; decided items keep their ruling when you re-extract and aren't overwritten by new conflicts.",
+  "冲突已全部裁决": "All conflicts ruled on",
+  "按档案": "Per archive",
+  "按正文": "Per manuscript",
+  "已登记：按档案事实继续写，记得回头改正文。":
+    "Recorded: keep writing from the archive's facts, and remember to fix the manuscript later.",
+  "已登记：以正文为准，请点「编辑」修正档案这一条。":
+    "Recorded: the manuscript wins—use Edit to correct this line in the archive.",
+  "标记失败": "Couldn't record the ruling",
 
   // 手动编辑
   "删除这一行": "Delete this row",
@@ -110,11 +118,17 @@ export const archives: Record<string, TranslateValue> = {
   "添加伏笔记录": "Add foreshadowing entry",
   "本章没有伏笔记录。": "No foreshadowing recorded for this chapter.",
   "待确认冲突": "Conflicts to review",
-  "主题 · 冲突说明；保存后仍以 API 数据为准。":
-    "Topic · conflict details; saved data still follows the API.",
+  "主题 · 冲突说明；在详情页裁决过的条目会保留「按档案 / 按正文」的裁决状态。":
+    "Topic · what disagrees. Items you ruled on in the detail view keep their per-archive / per-manuscript ruling.",
   "冲突主题": "Conflict topic",
   "添加冲突项": "Add conflict",
   "本章没有待确认冲突。": "No conflicts to review for this chapter.",
+
+  // 已删章节的档案（孤儿档案）
+  "已删除章节的档案": "Archives of deleted chapters",
+  "章节已删除": "Chapter deleted",
+  "这份档案原本关联的章节已被删除，档案本身保留在这里；可以查看，也可以直接删除。":
+    "The chapter this archive belonged to was deleted. The archive stays here—you can review it or delete it.",
 
   // 作品概览
   "未分卷": "Unassigned",

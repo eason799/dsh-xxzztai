@@ -676,6 +676,52 @@ try {
     tool("read", { kind: "archive", id: archiveChapter.id }), reply,
   ], { chapterId: archiveChapter.id, context: { includeArchives: true } })
   assert.equal(futureRead.steps[0].status, "error")
+
+  /* ---------- 档案：全书序号、跨卷失效传播、孤儿保存、冲突裁决 ---------- */
+  const { data: laterArchive } = await api("POST", "/archives", {
+    novelId, chapterId: laterChapter.id, chapterSummary: "Before dawn.", generatedBy: "manual",
+  })
+  // 第二卷（排在 First volume 之后）：用来验证跨卷的失效传播方向
+  const { data: laterVolume } = await api("POST", "/volumes", { novelId, title: "Later volume" })
+  const { data: tailChapter } = await api("POST", "/chapters", {
+    novelId, volumeId: laterVolume.id, title: "Tail chapter", content: "<p>Tail scene.</p>",
+  })
+  const { data: tailArchive } = await api("POST", "/archives", {
+    novelId, chapterId: tailChapter.id, chapterSummary: "Tail scene.", generatedBy: "manual",
+  })
+  // 序号必须是全书序：同卷相邻差 1，跨卷的后续章更大（卷内序号会让第二卷又从 1 开始）
+  assert.equal(laterArchive.orderIndex, archive.orderIndex + 1, "同卷相邻档案序号应连续")
+  assert(tailArchive.orderIndex > archive.orderIndex, "跨卷后续档案的序号必须更大")
+  // 改第一卷第一章：它自己 + 后面（含跨卷）都要 stale
+  await api("PATCH", `/chapters/${archiveChapter.id}`, { content: "<p>The lamp went out. Then the wind rose.</p>" })
+  const afterForwardEdit = (await api("GET", `/archives?novelId=${novelId}`)).data.items
+  assert.equal(afterForwardEdit.find(item => item.id === archive.id)?.status, "stale", "被改章自己的档案要标过期")
+  assert.equal(afterForwardEdit.find(item => item.id === laterArchive.id)?.status, "stale", "同卷后续档案要标过期")
+  assert.equal(afterForwardEdit.find(item => item.id === tailArchive.id)?.status, "stale", "跨卷后续档案也要标过期")
+  // 反过来改最后一章：前面的档案一份都不该被标过期（旧实现按卷内序号比，会错标或漏标）
+  for (const item of [archive, laterArchive, tailArchive]) await api("PATCH", `/archives/${item.id}`, { status: "fresh" })
+  await api("PATCH", `/chapters/${tailChapter.id}`, { content: "<p>Tail scene, revised.</p>" })
+  const afterBackwardEdit = (await api("GET", `/archives?novelId=${novelId}`)).data.items
+  assert.equal(afterBackwardEdit.find(item => item.id === archive.id)?.status, "fresh", "改后面的章不该动前面的档案")
+  assert.equal(afterBackwardEdit.find(item => item.id === laterArchive.id)?.status, "fresh", "改后面的章不该动同卷前面的档案")
+  assert.equal(afterBackwardEdit.find(item => item.id === tailArchive.id)?.status, "stale", "被改章自己的档案仍要标过期")
+  // 带 id 保存（孤儿档案走的就是这条）：命中原档案，不能复制一份，也不能把挂载关系清空
+  const archiveCountBefore = afterBackwardEdit.length
+  const { data: resaved } = await api("POST", "/archives", {
+    novelId, id: archive.id, chapterSummary: "The lamp went out.", generatedBy: "manual",
+  })
+  assert.equal(resaved.id, archive.id, "带 id 保存应按档案命中")
+  assert.equal(resaved.chapterId, archiveChapter.id, "请求没提 chapterId 时不该清空档案的挂载关系")
+  assert.equal((await api("GET", `/archives?novelId=${novelId}`)).data.items.length, archiveCountBefore, "带 id 重复保存不能多出一份档案")
+  // 冲突裁决要落库，不能只在前端内存里变色
+  const conflictStamp = "2026-01-01T00:00:00.000Z"
+  const conflictPatch = await api("PATCH", `/archives/${archive.id}`, {
+    conflicts: [{ topic: "灯", detail: "档案说灭了，正文说还亮", status: "pending", resolution: "chapter", resolvedAt: conflictStamp }],
+  })
+  assert.equal(conflictPatch.status, 200, conflictPatch.body)
+  const savedConflict = (await api("GET", `/archives?novelId=${novelId}&chapterId=${archiveChapter.id}`)).data.item.conflicts[0]
+  assert.equal(savedConflict.resolution, "chapter", "裁决应持久化进档案")
+  assert.equal(savedConflict.resolvedAt, conflictStamp, "裁决时间要一起落库")
   await api("PATCH", `/chapters/${localChapter.id}`, { content: "<p>Author edit after review opened.</p>" })
   assert.equal((await apply(localRun, localRun.changes)).status, 409)
   assert.equal((await api("GET", `/chapters/${localChapter.id}`)).data.content, "<p>Author edit after review opened.</p>")
@@ -1809,7 +1855,7 @@ try {
   assert.equal(redos.status, 400, "嵌套量词的正则应被拒绝，而不是把进程卡住")
   assert.match(redos.body, /过于复杂/)
 
-  console.log(`[dsh-xxzztai] smoke ok (${payload.items.length} novels, volumes, archives, settings restart, model sync, session retry, local edits, blueprint pagination, candidate revisions, stale review, source evidence, partial apply and undo, emergence proposal levels, event anchors and write-back)`)
+  console.log(`[dsh-xxzztai] smoke ok (${payload.items.length} novels, volumes, archives, settings restart, model sync, session retry, local edits, blueprint pagination, candidate revisions, stale review, source evidence, partial apply and undo, emergence proposal levels, event anchors and write-back, archive ordering and stale direction)`)
 } finally {
   try {
     await rm(dir, { recursive: true, force: true })

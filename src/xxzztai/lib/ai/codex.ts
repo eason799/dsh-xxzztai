@@ -86,6 +86,14 @@ export interface CodexItem {
   description: string;
   status: ForeshadowStatus | null;
   notes: string;
+  /** 角色别名（模型给了才写；同名/重名去重在写入侧做） */
+  aliases?: string[];
+  /** 角色隐性层：模型从原文读出来才填，没写就是空串，不覆盖已有卡 */
+  selfNarrative?: string;
+  fear?: string;
+  obsession?: string;
+  bias?: string;
+  hiddenDesire?: string;
   /** 地点卡的类型。世界卡不用。 */
   placeKind: LocationKind | null;
   picked: boolean;
@@ -100,11 +108,13 @@ export interface CodexCatalogCard {
   id: string;
   kind: CodexKind;
   title: string;
+  /** 角色的别名：模型常写「小名」而不是大名，靠它回挂到已有卡 */
+  aliases?: string[];
 }
 
 export interface CodexCatalogInput {
   worlds: { id: string; parentId: string | null; title: string; category: string }[];
-  characters: { id: string; name: string; role: string }[];
+  characters: { id: string; name: string; role: string; aliases?: string[] }[];
   foreshadows: { id: string; title: string; status: string }[];
   locations?: { id: string; parentId: string | null; name: string; kind: string }[];
 }
@@ -116,7 +126,7 @@ export interface CodexTurn {
 
 export const CODEX_SYSTEM = `你是这部小说的资料助手。作者会贴一段设定、角色或伏笔，或用一句话修改上一份清单。
 只输出一个 JSON 对象，不要 Markdown，不要解释：
-{"message":"一两句人话","items":[{"ref":"lan","op":"create","kind":"world|location|character|foreshadow","id":null,"parentRef":null,"title":"","category":"faction|item|rule|history|power|custom","placeKind":"continent|country|region|city|town|village|building|interior|route|wild|other","summary":"","content":"","relation":"位于|相邻","role":"supporting","identity":"","personality":"","relatesTo":null,"description":"","status":"planted","notes":"","picked":true}]}
+{"message":"一两句人话","items":[{"ref":"lan","op":"create","kind":"world|location|character|foreshadow","id":null,"parentRef":null,"title":"","category":"faction|item|rule|history|power|custom","placeKind":"continent|country|region|city|town|village|building|interior|route|wild|other","summary":"","content":"","relation":"位于|相邻","role":"supporting","identity":"","personality":"","aliases":[],"selfNarrative":"","fear":"","obsession":"","bias":"","hiddenDesire":"","relatesTo":null,"description":"","status":"planted","notes":"","picked":true}]}
 规则：
 - 有名字的势力、组织、规则、物品、历史各一张世界卡。category 没有 geography；国家不是世界卡，是地点卡（placeKind=country）。有名字的大洲、国家、地区、城市、城镇、村庄、建筑、室内、道路、野外各一张地点卡（kind=location，placeKind 选层级）。有名字的人各一张角色卡。没有情节钩子就不要建伏笔。
 - 道路、街巷、建筑、物品只有和关键剧情相关（推动主线、承载伏笔、有特殊规则）才建卡，一次性道具和普通场景不建；拿不准时不建，在 message 里列出名字问作者要不要建。地点卡的 summary 写一眼印象，content 写光声气味和怎么走。
@@ -126,7 +136,9 @@ export const CODEX_SYSTEM = `你是这部小说的资料助手。作者会贴一
 - 气候、人口口径、里制、舆图画法写进国家卡的 content，不要拆成「气候格局」「生计」这种子卡。
 - 没有名字的人不建卡，原句留在相关人物的 identity。
 - 每张卡的 content 或 identity 只写这段里关于它自己的事实，不要把整段原文复制进每一张，也不要编造没写的人名、距离、制度。
-- 目录里已有同名卡时 op 用 update，id 用目录里的 id，不要再建一张。挂到已有卡时 parentRef 填那个 id。
+- 角色卡：identity 写身份与来历，personality 写行事逻辑；aliases 只放原文明确给出的称呼、外号、小名。原文点出他的自我叙事（他怎么解释自己）、恐惧、不能让步的执念、认知偏差、自己不肯承认的欲望时，分别填进 selfNarrative / fear / obsession / bias / hiddenDesire；原文没提就留空，不要替作者编。
+- 关系写进 relatesTo：{"ref":"对方的 ref 或目录 id","relation":"父子|旧部|债主…"}；从属/方位关系（位于、隶属于）也可以只写在这里，系统会用它挂父级。
+- 目录里已有同名卡时 op 用 update，id 用目录里的 id，不要再建一张。挂到已有卡时 parentRef 填那个 id。角色卡写小名时先看目录里 aliases，对上就 update，不要新建。
 - 修改时只填要改的字段。作者上一份清单里 picked 为 false 的条目不要放回来，除非这次明确要求。
 - 信息不够、或作者只是在问，items 用空数组，在 message 里问一个问题。`;
 
@@ -137,6 +149,20 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 function textOf(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
+}
+
+/** 模型的 aliases 可能给数组，也可能给「阿七、小七」这种串。 */
+function aliasesOf(value: unknown): string[] {
+  const raw = Array.isArray(value) ? value : [value];
+  const out: string[] = [];
+  for (const item of raw) {
+    const text = typeof item === "string" ? item : "";
+    for (const part of text.split(/[，,、;；|]/)) {
+      const name = part.trim();
+      if (name && !out.includes(name)) out.push(name);
+    }
+  }
+  return out.slice(0, 12);
 }
 
 function categoryOf(value: unknown): WorldCategory {
@@ -200,6 +226,12 @@ function itemFromRow(row: Record<string, unknown>, index: number): CodexItem | n
     role: textOf(row.role) ? roleOf(row.role) : null,
     identity: textOf(row.identity),
     personality: textOf(row.personality),
+    aliases: aliasesOf(row.aliases),
+    selfNarrative: textOf(row.selfNarrative),
+    fear: textOf(row.fear),
+    obsession: textOf(row.obsession),
+    bias: textOf(row.bias),
+    hiddenDesire: textOf(row.hiddenDesire),
     relatesTo: relatesOf(row.relatesTo),
     description: textOf(row.description),
     status: textOf(row.status) ? statusOf(row.status) : null,
@@ -261,7 +293,16 @@ export function prepareCodexItems(items: CodexItem[], catalog: CodexCatalogCard[
     return existing ? { ...item, parentRef: existing } : item;
   });
 
-  const catalogByKey = new Map(catalog.map((card) => [`${card.kind}:${card.title}`, card]));
+  const catalogByKey = new Map<string, CodexCatalogCard>();
+  for (const card of catalog) catalogByKey.set(`${card.kind}:${card.title}`, card);
+  // 别名只在没有同名卡时兜底，避免把「阿七」覆盖到另一张真名就叫「阿七」的卡上
+  for (const card of catalog) {
+    if (card.kind !== "character") continue;
+    for (const alias of aliasesOf(card.aliases)) {
+      const key = `character:${alias}`;
+      if (!catalogByKey.has(key)) catalogByKey.set(key, card);
+    }
+  }
   const usedIds = new Set<string>();
   return linked.map((item) => {
     if (item.op === "update" && item.id) {
@@ -336,7 +377,7 @@ export function formatCodexCatalog(input: CodexCatalogInput): string {
     .join("\n");
   const characters = input.characters
     .slice(0, 80)
-    .map((item) => `- id=${item.id} name=${item.name} role=${item.role}`)
+    .map((item) => `- id=${item.id} name=${item.name} role=${item.role}${item.aliases?.length ? ` aliases=${item.aliases.join("/")}` : ""}`)
     .join("\n");
   const locations = (input.locations ?? [])
     .slice(0, 80)
@@ -394,6 +435,10 @@ export function codexParentId(
   if (item.parentRef) {
     if (ids.has(item.parentRef)) return ids.get(item.parentRef) ?? null;
     return item.parentRef;
+  }
+  // 模型只把从属关系写进 relatesTo 时，别丢掉这条线索：当父级试试，合法性由 resolveWorldParent 再校验
+  if (item.relatesTo && /位于|隶属|属于|下辖|所辖|坐落/.test(item.relatesTo.relation)) {
+    return ids.get(item.relatesTo.ref) ?? item.relatesTo.ref;
   }
   if (item.relation.includes("相邻") || item.op === "create") return null;
   return undefined;

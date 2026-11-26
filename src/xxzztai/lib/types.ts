@@ -373,7 +373,7 @@ export interface Character {
   memories: MemoryEntry[];
   /** 对 AI 可见 */
   aiVisible: boolean;
-  /** 从第几章开始算「已揭示」（null = 不标注）；AI 仍然可见，只用于提醒它不要提前点破 */
+  /** 从第几章开始算「已揭示」（null = 不标注）。口径是硬过滤：没到这一章、也没被正文点名时，这张卡不进 AI 上下文。 */
   revealAtChapter: number | null;
   tags: string[];
   pinned: boolean;
@@ -745,6 +745,9 @@ export interface ArchiveConflict {
   topic: string;
   detail: string;
   status: "pending";
+  /** 作者裁决：archive = 认定档案对（回头改正文）；chapter = 认定正文对（去改档案） */
+  resolution?: "pending" | "archive" | "chapter";
+  resolvedAt?: string;
 }
 
 export interface StoryArchive {

@@ -71,7 +71,7 @@ export function restoreChapterVersion(chapterId: string, versionId: string, expe
     const restored = repo.updateChapter(chapterId, { content: version.content, wordCount: countWords(version.content) })
     repo.markArchiveStale(chapterId)
     // Directory order can span volumes with the same local chapter indexes.
-    repo.markArchivesStaleAfter(chapter.novelId, -1)
+    repo.markArchivesStaleAfter(chapter.novelId, null)
     return restored
   })
 }
@@ -80,3 +80,4 @@ export function deleteChapterVersion(chapterId: string, versionId: string): void
   const result = run("DELETE FROM chapter_versions WHERE chapter_id = ? AND id = ?", [chapterId, versionId])
   if (!result.changes) throw new ApiError("章节版本不存在", 404)
 }
+

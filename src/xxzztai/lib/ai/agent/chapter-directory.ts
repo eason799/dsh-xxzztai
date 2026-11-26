@@ -139,7 +139,7 @@ export function applyChapterDirectoryAction(run: AgentRun, change: AgentChange) 
   if (saved) change.saved = { ...saved }
   if (action.kind !== "rename") {
     action.orderAfter = chapterPositions(run.novelId, actionVolumes(action))
-    repo.markArchivesStaleAfter(run.novelId, -1)
+    repo.markArchivesStaleAfter(run.novelId, null)
   } else {
     repo.markArchiveStale(source.id)
   }
@@ -162,7 +162,7 @@ export function undoChapterDirectoryAction(run: AgentRun, change: AgentChange) {
   if (action.kind === "delete") repo.restoreChapter(before)
   if (action.kind !== "rename") {
     repo.setChapterPositions(run.novelId, action.orderBefore)
-    repo.markArchivesStaleAfter(run.novelId, -1)
+    repo.markArchivesStaleAfter(run.novelId, null)
   }
   if (current && current.title !== before.title) {
     repo.updateChapter(before.id, { title: before.title })
@@ -170,3 +170,4 @@ export function undoChapterDirectoryAction(run: AgentRun, change: AgentChange) {
   }
   change.state = "reverted"
 }
+

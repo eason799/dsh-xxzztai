@@ -299,11 +299,22 @@ async function writeCard(
   existingWorldIds: ReadonlySet<string>,
 ): Promise<WriteResult> {
   if (item.kind === "character") {
-    const body: Record<string, unknown> = { name: item.title.trim() };
+    const name = item.title.trim();
+    const body: Record<string, unknown> = { name };
     if (item.role) body.role = item.role;
     else if (item.op === "create") body.role = "supporting";
     if (item.identity || item.summary) body.identity = item.identity || item.summary;
     if (item.personality) body.personality = item.personality;
+    // 隐性层：模型从原文读出来才写，空串一律跳过——更新已有卡时不能拿空值把作者手写的内容抹掉
+    for (const key of ["selfNarrative", "fear", "obsession", "bias", "hiddenDesire"] as const) {
+      const value = (item[key] ?? "").trim();
+      if (value) body[key] = value;
+    }
+    // 别名只在新建时写入：更新时提交会整体覆盖作者在卡里手动加过的别名
+    if (item.op === "create") {
+      const aliases = (item.aliases ?? []).map((alias) => alias.trim()).filter((alias) => alias && alias !== name);
+      if (aliases.length > 0) body.aliases = aliases;
+    }
     if (item.op === "update" && item.id) {
       const saved = await apiPatch<Character>(`/api/characters/${item.id}`, body);
       return { id: saved.id, droppedParent: null };

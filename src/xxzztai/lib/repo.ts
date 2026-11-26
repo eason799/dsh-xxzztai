@@ -463,6 +463,28 @@ export function getNovelTree(
   return { novel, volumes, looseChapters };
 }
 
+/**
+ * 全书阅读序（1-based）：按卷序排卷内章节，未分卷的排最后。
+ * 这是唯一可信的「第 N 章」口径——章节自己的 order_index 是卷内序号，不能跨卷比较。
+ */
+export function chapterOrderIndexMap(novelId: ID): Map<ID, number> {
+  const tree = getNovelTree(novelId, false);
+  const map = new Map<ID, number>();
+  if (!tree) return map;
+  let index = 0;
+  for (const volume of tree.volumes) {
+    for (const chapter of volume.chapters) {
+      index += 1;
+      map.set(chapter.id, index);
+    }
+  }
+  for (const chapter of tree.looseChapters) {
+    index += 1;
+    map.set(chapter.id, index);
+  }
+  return map;
+}
+
 /* ============================== 大纲 ============================== */
 
 function novelOutlineFromRow(r: Row): NovelOutline {
@@ -1331,22 +1353,35 @@ export function getArchive(id: ID): StoryArchive | undefined {
 }
 
 export function upsertArchive(
-  input: Partial<StoryArchive> & { novelId: ID; chapterId: ID | null },
+  input: Partial<StoryArchive> & { novelId: ID; chapterId?: ID | null; id?: ID },
 ): StoryArchive {
-  const existing = input.chapterId ? getArchiveByChapter(input.chapterId) : undefined;
+  // 优先按 archive.id 命中：章节被删后档案的 chapterId 会变 null，只按 chapterId 找会误判成「新建」
+  const byId = input.id ? getArchive(input.id) : undefined;
+  const existing = byId && byId.novelId === input.novelId
+    ? byId
+    : input.chapterId ? getArchiveByChapter(input.chapterId) : undefined;
   const now = nowIso();
   if (existing) {
-    patch("story_archives", existing.id, ARCHIVE_COLS, input as Record<string, unknown>, [
+    // order_index 只是写入时的快照：读侧一律按 chapterId 反解全书序号，这里尽量把它写准，兜底的人看到的是对的值
+    // chapterId 为 undefined 表示这次没提挂载关系，不能顺手把章节清空（孤儿档案保存全靠这条）
+    const nextChapterId = input.chapterId === undefined ? existing.chapterId : input.chapterId;
+    const snapshot = nextChapterId
+      ? chapterOrderIndexMap(existing.novelId).get(nextChapterId) ?? existing.orderIndex
+      : input.orderIndex ?? existing.orderIndex;
+    patch("story_archives", existing.id, ARCHIVE_COLS, {
+      ...input,
+      orderIndex: snapshot,
+    } as Record<string, unknown>, [
       "characterStates", "settingStates", "ledger", "timeline", "foreshadows", "conflicts",
     ]);
     return getArchive(existing.id)!;
   }
   const chapter = input.chapterId ? getChapter(input.chapterId) : undefined;
-  const order = chapter ? n(get<{ c: number }>("SELECT COUNT(*) AS c FROM chapters WHERE novel_id = ? AND order_index <= ?", [input.novelId, chapter.orderIndex])?.c) : 0;
+  const order = chapter ? chapterOrderIndexMap(input.novelId).get(chapter.id) ?? 0 : input.orderIndex ?? 0;
   const data: StoryArchive = {
     id: uid("arch"),
     novelId: input.novelId,
-    chapterId: input.chapterId,
+    chapterId: input.chapterId ?? null,
     chapterTitle: input.chapterTitle ?? chapter?.title ?? "",
     orderIndex: input.orderIndex ?? order,
     chapterSummary: input.chapterSummary ?? "",
@@ -1375,11 +1410,51 @@ export function deleteArchive(id: ID): void {
   run("DELETE FROM story_archives WHERE id = ?", [id]);
 }
 
-/** 当第 N 章被改动后，把后续章节的档案标记过期（AI 档案基于旧文本） */
-export function markArchivesStaleAfter(novelId: ID, chapterOrderIndex: number): void {
-  run("UPDATE story_archives SET status = 'stale', updated_at = ? WHERE novel_id = ? AND order_index > ? AND status = 'fresh'", [
-    nowIso(), novelId, chapterOrderIndex,
+/** 按 id 定向修补（冲突裁决、重新挂章、状态修正走这里，避免整份覆盖） */
+export function patchArchive(id: ID, input: Partial<StoryArchive>): StoryArchive | undefined {
+  const existing = getArchive(id);
+  if (!existing) return undefined;
+  const data: Record<string, unknown> = { ...input };
+  if (typeof input.chapterId === "string") {
+    data.orderIndex = chapterOrderIndexMap(existing.novelId).get(input.chapterId) ?? existing.orderIndex;
+  }
+  patch("story_archives", id, ARCHIVE_COLS, data, [
+    "characterStates", "settingStates", "ledger", "timeline", "foreshadows", "conflicts",
   ]);
+  return getArchive(id);
+}
+
+/** 章节改名后把档案里的旧标题同步掉，避免提示词里出现《旧标题》 */
+export function syncArchiveTitle(chapterId: ID, title: string): void {
+  run("UPDATE story_archives SET chapter_title = ?, updated_at = ? WHERE chapter_id = ?", [title, nowIso(), chapterId]);
+}
+
+/**
+ * 当某一章被改动后，把**它之后**的档案标记过期（AI 档案基于旧文本）。
+ * chapterId 传 null 表示整本书的档案全部作废（多章一起重写时用）。
+ * 比较用全书序号：chapter.order_index 是卷内序号，跨卷直接比会既错标又漏标。
+ */
+export function markArchivesStaleAfter(novelId: ID, chapterId: ID | null): void {
+  const now = nowIso();
+  if (chapterId === null) {
+    run("UPDATE story_archives SET status = 'stale', updated_at = ? WHERE novel_id = ? AND status = 'fresh'", [now, novelId]);
+    return;
+  }
+  const order = chapterOrderIndexMap(novelId);
+  const current = order.get(chapterId);
+  if (current === undefined) {
+    // 章节不在树里（刚删/刚建还没落库）：保守处理，别把不该动的档案留下
+    run("UPDATE story_archives SET status = 'stale', updated_at = ? WHERE novel_id = ? AND status = 'fresh'", [now, novelId]);
+    return;
+  }
+  const later = [...order.entries()]
+    .filter(([id, index]) => id !== chapterId && index > current)
+    .map(([id]) => id);
+  if (later.length === 0) return;
+  run(
+    `UPDATE story_archives SET status = 'stale', updated_at = ? WHERE novel_id = ? AND status = 'fresh' AND chapter_id IN (${later.map(() => "?").join(",")})`,
+    [now, novelId, ...later],
+  );
 }
 
 /** 单章内容大幅变化时标记自身档案过期 */
@@ -2062,13 +2137,15 @@ export function timelineFacts(novelId: ID): TimelineFacts {
   const timeline = getTimeline(novelId);
   const unit = Math.max(1, timeline.unitDays);
   const chapters = listChapters(novelId, false);
-  const schedule: TimelineChapterEntry[] = chapters.map((chapter, index) => {
+  // listChapters 的 index 只在卷内唯一；跨卷章号必须按卷序重算，否则第二卷第一章会显示成「第 1 章」
+  const orderIndexById = chapterOrderIndexMap(novelId);
+  const schedule: TimelineChapterEntry[] = chapters.map((chapter) => {
     const placed = chapter.startDay >= 0;
     const duration = chapter.durationDays > 0 ? chapter.durationDays : placed ? 1 : 0;
     return {
       chapterId: chapter.id,
       title: chapter.title,
-      index: index + 1,
+      index: orderIndexById.get(chapter.id) ?? chapter.orderIndex + 1,
       startDay: chapter.startDay,
       durationDays: chapter.durationDays,
       // endDay 是这一章覆盖到的最后一天（含），所以「一章占一格」正好是 [start, start+间隔-1]

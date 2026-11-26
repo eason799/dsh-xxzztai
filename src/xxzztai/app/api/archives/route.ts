@@ -15,6 +15,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const ARCHIVE_FIELDS: FieldSpec = {
+  // 带 id 的保存按档案命中，不再依赖 chapterId：章节被删后 chapterId 为 null，只按它找会每次新建一份
+  id: "str",
   chapterId: "str|null",
   chapterTitle: "str",
   orderIndex: "num",
@@ -79,13 +81,24 @@ export const POST = handle(async (request) => {
     if (value !== undefined && !Array.isArray(value)) return bad(`${key} 必须是数组`);
   }
 
-  let chapterId: string | null = null;
-  if (typeof input.chapterId === "string") {
+  // chapterId 缺省 ≠ 解绑：只有请求体显式给了 chapterId（含 null）才改挂载关系，
+  // 否则孤儿档案的「带 id 保存」会把 chapterId 写成 null 之外还可能连带清掉序号快照。
+  let chapterId: string | null | undefined;
+  if (input.chapterId === null) chapterId = null;
+  else if (typeof input.chapterId === "string") {
     const chapter = repo.getChapter(input.chapterId);
     if (!chapter || chapter.novelId !== novelId) return bad("章节不存在或不属于该作品");
     chapterId = chapter.id;
   }
+  if (typeof input.id === "string") {
+    const existing = repo.getArchive(input.id);
+    if (!existing || existing.novelId !== novelId) return bad("档案不存在或不属于该作品");
+  }
 
-  const archive = repo.upsertArchive({ ...input, novelId, chapterId });
+  const archive = repo.upsertArchive({
+    ...input,
+    novelId,
+    ...(chapterId === undefined ? {} : { chapterId }),
+  });
   return ok(archive, { status: 201 });
 });

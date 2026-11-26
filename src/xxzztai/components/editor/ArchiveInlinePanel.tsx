@@ -46,9 +46,13 @@ const DOT_TEXT: Record<ArchiveDot, string> = {
   none: "还没有档案",
 };
 
+function hasOpenConflict(archive: StoryArchive): boolean {
+  return archive.conflicts.some((item) => (item.resolution ?? "pending") === "pending");
+}
+
 function archiveDot(archive: StoryArchive | undefined): ArchiveDot {
   if (!archive) return "none";
-  if (archive.conflicts.length > 0) return "conflict";
+  if (hasOpenConflict(archive)) return "conflict";
   if (archive.status === "stale") return "stale";
   if (archive.status === "pending") return "pending";
   return "fresh";
@@ -86,6 +90,11 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
   // 页签隐藏时也隐藏渲染在插件 portal 中的档案浮窗。
 
   const [selectedChapterId, setSelectedChapterId] = React.useState<string | null>(null);
+  /**
+   * 章节被删后 chapter_id 会变 null（档案本身保留），这些档案按章节列表渲染不出来。
+   * 单独记一个选中档案 id，保证它们仍然可见、可删。
+   */
+  const [selectedArchiveId, setSelectedArchiveId] = React.useState<string | null>(null);
   const [minimized, setMinimized] = React.useState(false);
   const [building, setBuilding] = React.useState(false);
   const [buildProgress, setBuildProgress] = React.useState<BuildProgress | null>(null);
@@ -136,9 +145,14 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
     () => archives.filter((archive) => archive.chapterId !== null && chapterIds.has(archive.chapterId)),
     [archives, chapterIds],
   );
+  /** 章节已不存在（或被删）的档案：仍要能看见，否则它们会变成看不见也删不掉的残留 */
+  const orphanArchives = React.useMemo(
+    () => archives.filter((archive) => archive.chapterId === null || !chapterIds.has(archive.chapterId)),
+    [archives, chapterIds],
+  );
   const staleCount = relevantArchives.filter((archive) => archive.status === "stale").length;
   const pendingCount = relevantArchives.filter((archive) => archive.status === "pending").length;
-  const conflictCount = relevantArchives.filter((archive) => archive.conflicts.length > 0).length;
+  const conflictCount = relevantArchives.filter(hasOpenConflict).length;
   const statCount = staleCount + pendingCount + conflictCount;
 
   const volumeGroups = React.useMemo<VolumeGroup[]>(() => {
@@ -166,13 +180,17 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
   const chaptersLoading = chaptersApi.loading && chaptersApi.data === undefined;
   const chaptersError = chaptersApi.error && chaptersApi.data === undefined ? chaptersApi.error : null;
   const archivesWarning = archivesApi.error && archivesApi.data === undefined ? archivesApi.error : null;
-  const canBuild = !chaptersLoading && archivesReady && missingChapters.length > 0;
+  const canBuild = !chaptersLoading && archivesReady && missingWithContent.length > 0;
 
   const selectedChapter = React.useMemo(
     () => (selectedChapterId ? chapters.find((chapter) => chapter.id === selectedChapterId) ?? null : null),
     [chapters, selectedChapterId],
   );
   const selectedArchive = selectedChapter ? archivesByChapter.get(selectedChapter.id) : undefined;
+  const selectedOrphan = React.useMemo(
+    () => (selectedArchiveId ? archives.find((archive) => archive.id === selectedArchiveId) ?? null : null),
+    [archives, selectedArchiveId],
+  );
   const selectedHasContent = selectedChapter ? chaptersWithContent.has(selectedChapter.id) : false;
   const selectedExtracting = selectedChapter !== null && extractingOneId === selectedChapter.id;
 
@@ -201,6 +219,7 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
 
   React.useEffect(() => {
     setSelectedChapterId(null);
+    setSelectedArchiveId(null);
     setMinimized(false);
     setExtractingOneId(null);
     setExtractError(null);
@@ -221,7 +240,16 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
     }
     setExtractingOneId(null);
     setExtractError(null);
+    setSelectedArchiveId(null);
     setSelectedChapterId(chapter.id);
+    setMinimized(false);
+  };
+
+  const openOrphan = (archiveId: string) => {
+    setExtractingOneId(null);
+    setExtractError(null);
+    setSelectedChapterId(null);
+    setSelectedArchiveId(archiveId);
     setMinimized(false);
   };
 
@@ -231,6 +259,7 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
       oneAbortRef.current = null;
     }
     setSelectedChapterId(null);
+    setSelectedArchiveId(null);
     setExtractingOneId(null);
     setExtractError(null);
   };
@@ -268,7 +297,7 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
         }
         await archivesApi.refresh();
         notifyDataChanged("archives");
-      } else if (result.error !== "已中止") {
+      } else if (!result.aborted) {
         if (aliveRef.current) setExtractError(result.error ?? tr("提取失败"));
       }
     } catch (error) {
@@ -323,10 +352,11 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
           done += 1;
           if (result.preservedManual) preservedManual += 1;
           newConflicts += result.newConflicts ?? 0;
-        } else if (result.error !== "已中止") {
+        } else if (!result.aborted) {
           failed += 1;
         }
-        await archivesApi.refresh();
+        // 每章都刷一次整份档案列表 = N 次全量读；进度条按 5 章一批更新就够看，末尾再补一次
+        if (processed % 5 === 0) await archivesApi.refresh();
       }
     } catch (error) {
       failed += 1;
@@ -380,7 +410,7 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
         <span
           className={cn(
             "shrink-0",
-            selectedArchive.conflicts.length > 0
+            hasOpenConflict(selectedArchive)
               ? "text-danger"
               : selectedArchive.status === "stale"
                 ? "text-gold"
@@ -390,9 +420,7 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
           )}
         >
           {tr(ARCHIVE_STATUS_LABEL[selectedArchive.status] ?? "最新")}
-          {selectedArchive.conflicts.length > 0
-            ? ` · ${tr("冲突 {n}", { n: selectedArchive.conflicts.length, count: selectedArchive.conflicts.length })}`
-            : ""}
+          {hasOpenConflict(selectedArchive) ? ` · ${tr("冲突 {n}", { n: selectedArchive.conflicts.length, count: selectedArchive.conflicts.length })}` : ""}
         </span>
       ) : (
         <span className="shrink-0 text-ink-4">{tr("未建档")}</span>
@@ -404,7 +432,9 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
 
   const detailTitle = selectedChapter
     ? tr("第 {n} 章 · {title}", { n: selectedChapter.orderIndex + 1, title: stripChapterNumber(selectedChapter.title) })
-    : tr("档案");
+    : selectedOrphan
+      ? `${tr("档案")} · ${stripChapterNumber(selectedOrphan.chapterTitle) || tr("未命名章节")}`
+      : tr("档案");
 
   const detailBody = selectedChapter ? (
       selectedArchive ? (
@@ -449,6 +479,13 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
           {building ? <p className="mt-2 text-[11px] text-ink-3">{tr("正在补齐缺失档案，可等结束或先中止，再单独提取本章。")}</p> : null}
         </div>
       )
+    ) : selectedOrphan ? (
+      <div className="px-5 py-4">
+        <div className="mb-3 rounded-md border border-line bg-surface-2 px-3 py-2 text-[11.5px] leading-relaxed text-ink-3">
+          {tr("这份档案原本关联的章节已被删除，档案本身保留在这里；可以查看，也可以直接删除。")}
+        </div>
+        <ArchiveDetail inFloat novelId={novelId} archive={selectedOrphan} onChanged={refreshArchives} />
+      </div>
     ) : null;
 
   /* ---------- 渲染 ---------- */
@@ -639,12 +676,48 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
                 </ul>
               </section>
             ))}
+            {orphanArchives.length > 0 ? (
+              <section>
+                <div className="flex items-center gap-1.5 px-1.5 pb-1.5 pt-3 text-[11.5px] font-medium text-ink-3">
+                  <FolderOpen className="size-3 shrink-0" aria-hidden />
+                  <span className="min-w-0 truncate">{tr("已删除章节的档案")}</span>
+                  <span className="ml-auto shrink-0 tabular-nums text-ink-4">{orphanArchives.length}</span>
+                </div>
+                <ul>
+                  {orphanArchives.map((archive) => {
+                    const dot = archiveDot(archive);
+                    return (
+                      <li key={archive.id}>
+                        <button
+                          type="button"
+                          title={tr("{status} · 点击查看档案", { status: tr(DOT_TEXT[dot]) })}
+                          aria-label={`${stripChapterNumber(archive.chapterTitle) || tr("未命名章节")}，${tr(DOT_TEXT[dot])}`}
+                          onClick={() => openOrphan(archive.id)}
+                          className={cn(
+                            "flex w-full items-center gap-2 rounded-md px-1.5 py-2 text-left transition-colors",
+                            "hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50",
+                            selectedArchiveId === archive.id && "bg-accent-soft/60",
+                          )}
+                        >
+                          <span className={cn("size-1.5 shrink-0 rounded-full border", DOT_CLASS[dot])} aria-hidden />
+                          <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{stripChapterNumber(archive.chapterTitle) || tr("未命名章节")}</span>
+                          {hasOpenConflict(archive) ? (
+                            <AlertTriangle className="size-3 shrink-0 text-danger" aria-hidden />
+                          ) : null}
+                          <span className="shrink-0 text-[10.5px] text-ink-4">{tr("章节已删除")}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ) : null}
           </div>
         )}
       </div>
 
       <FloatWindow
-        open={selectedChapter !== null}
+        open={selectedChapter !== null || selectedOrphan !== null}
         title={detailTitle}
         minimized={minimized}
         onMinimizedChange={setMinimized}
