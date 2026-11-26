@@ -11,7 +11,7 @@ Your book stays local, the model is the DeepSeek you already configured, and eve
 
 [![DSH version](https://img.shields.io/badge/DSH-%E2%89%A5%200.2.1--rc.5-4f7864?style=flat-square)](#install)
 [![Node for builds](https://img.shields.io/badge/Node-%E2%89%A5%2022.19-4f7864?style=flat-square)](https://nodejs.org)
-[![Version](https://img.shields.io/github/v/release/xxzztai/dsh-xxzztai?label=version&style=flat-square)](https://github.com/xxzztai/dsh-xxzztai/releases/latest)
+[![Version](https://img.shields.io/github/v/release/eason799/dsh-xxzztai?label=version&style=flat-square)](https://github.com/eason799/dsh-xxzztai/releases/latest)
 [![license](https://img.shields.io/badge/license-PolyForm%20Noncommercial-a97f2b?style=flat-square)](LICENSE)
 
 [Install](#install) · [First run](#first-run) · [Features](#features) · [AI and cost](#ai-and-cost) · [Screenshots](#screenshots) · [Data and backup](#data-and-backup) · [Troubleshooting](#troubleshooting) · [Development](#development) · [中文](README.md)
@@ -19,7 +19,7 @@ Your book stays local, the model is the DeepSeek you already configured, and eve
 </div>
 
 > [!NOTE]
-> Xxzztai is still being polished; UI and behavior will keep changing. Bugs and ideas are welcome in [Issues](https://github.com/xxzztai/dsh-xxzztai/issues/new/choose) — the Bug report / Feature request forms (with environment and steps) get fixed faster. Pull requests are welcome too.
+> Xxzztai is still being polished; UI and behavior will keep changing. Bugs and ideas are welcome in [Issues](https://github.com/eason799/dsh-xxzztai/issues/new/choose) — the Bug report / Feature request forms (with environment and steps) get fixed faster. Pull requests are welcome too.
 
 [![Xxzztai inside DeepSeek Harness: chapters on the left, prose in the middle, AI assistant on the right](docs/screenshots/en-editor.png)](docs/screenshots/en-editor.png)
 
@@ -53,7 +53,7 @@ dsh plugin --profile desktop add dsh-xxzztai
 
 Then **quit Harness completely and start it again** — a page refresh is not enough, because the plugin ships host-side code.
 
-For offline installation, download `dsh-xxzztai.tgz` from [GitHub Releases](https://github.com/xxzztai/dsh-xxzztai/releases/latest) and run `dsh plugin --profile <profile> add "<local archive path>"`.
+For offline installation, download `dsh-xxzztai.tgz` from [GitHub Releases](https://github.com/eason799/dsh-xxzztai/releases/latest) and run `dsh plugin --profile <profile> add "<local archive path>"`.
 
 How to confirm it worked:
 
@@ -112,6 +112,11 @@ Pick a model in Xxzztai's Model services or in the writing assistant. Models are
 - Prose changes are reviewed inline (green insertions, red deletions); note changes are compared field by field
 - The assistant finds and reads material as needed, then prepares changes for review. You can review successful changes in a batch and check any failures in the execution log. Ask for notes alongside new prose to get note proposals with source quotes you can verify
 - Save frequently used instructions as prompt presets. The toolbar's continuation, expansion, polishing, and AI-tone cleanup shortcuts use the corresponding presets
+- Parallel read-only research: the assistant can fan out independent setting, plot, character, prose and review checks to focused subagents. Each receives only the named source slices; findings are evidence and never bypass item-by-item review
+- Recall ledger: context lists familiarity / accessibility / fidelity for character memories, foreshadowing and canon events, and caps how precisely an old event may be written. Without a verbatim quote, a faded memory is not treated as quotable detail
+- Three-color review: candidates can be marked pass / warning / blocking. Blocking is a one-vote veto, and three consecutive rejections of the same target prompt a settings recalibration
+- Version receipts: every apply or undo writes a SQLite audit entry (monotonic revision plus a verifiable artifact). A read-only API can query by book, revision or artifact
+- Budget briefs: hard contracts (book info, author instructions, canon events, and similar) survive trimming while lower-priority material drops first. `npm run quality:eval` regression-tests those decisions against annotated cases
 
 **Emergence simulation**
 

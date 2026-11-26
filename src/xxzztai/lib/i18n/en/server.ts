@@ -379,4 +379,6 @@ export const server: Record<string, TranslateValue> = {
     "The AGENTS configuration is missing: the supervisor (chief editor) must be kept.",
   "内置预设缺失": "A built-in preset is missing",
   "正文不足 200 字，先写满再校准章纲": "The prose is under 200 words. Write more before syncing the outline.",
+  "复核结论不合法": "The review verdict is invalid",
+  "上下文预算必须是非负数字": "The context budget must be a non-negative number",
 }

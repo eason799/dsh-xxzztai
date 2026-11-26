@@ -63,7 +63,8 @@ SQLite, default `$DSH_HOME/xxzztai/xxzztai.db`; override with `XXZZTAI_DB_PATH` 
 | `story_archives` | summaries, states, changes, timeline, conflicts |
 | `story_timelines` / `world_snapshots` | story timeline (snapshot interval, story day 0) and grid world snapshots (world state per day) |
 | `chat_sessions` / `chat_messages` | AI conversations |
-| `agent_runs` (with change payloads) | multi-step runs, candidate changes, state |
+| `agent_runs` (with change payloads) | multi-step runs, candidate changes, state, review verdicts and consecutive rejection rounds |
+| `memory_revisions` / `memory_artifacts` | apply/undo receipts, hashes and per-change artifacts for read-only audit |
 | `providers` / `app_settings` / `prompt_presets` | model services, settings, presets |
 | `ai_logs` / `word_snapshots` | usage log, word snapshots |
 
@@ -74,17 +75,21 @@ The database is the single source of truth; the UI keeps no draft copy (review s
 ```
 user message
   → POST /xxzztai/api/ai/agent (SSE)
-  → runAgent decision loop (max 12 rounds)
+  → runAgent decision loop (max 20 rounds)
       ├─ read notes (read-only, on demand)
+      ├─ delegate (read-only parallel research; subagents get source slices only, findings are evidence only)
       ├─ propose_changes (prose diff / note patches → pending candidates)
       └─ round, budget and repeated-failure guards
-  → UI streams progress and candidates
-  → inline review: keep / revert per paragraph
-  → confirm → POST /xxzztai/api/ai/agent/:id/apply (version check + transaction)
-  → optional undo (op:"undo")
+  → UI streams progress and candidates, with a recall ledger section carrying writing permissions
+  → inline review: keep / revert per paragraph, and mark pass / warning / blocking
+  → confirm → POST /xxzztai/api/ai/agent/:id/apply (version check + transaction + revision receipt)
+  → optional undo (op:"undo", also recorded as a revision)
+  → GET /xxzztai/api/ai/brief for a budget brief; GET /xxzztai/api/memory/revisions to audit
 ```
 
 Prose requests are serialized with stable notes first, current prose and task last, deduplicating repeated prose to improve prefix-cache hits.
+
+The recall ledger maps familiarity / accessibility / fidelity to writing permission: without a verbatim quote, a faded memory may only be written as a gist or feeling, never as quotable detail. A blocking verdict rejects the candidate and prevents apply; three consecutive rejections of the same target set `needsRecalibration` and ask for a settings reset first. Budget briefs reuse the same context sections but protect hard contracts from trimming; `scripts/quality-eval.mjs` regression-tests those decisions against annotated cases.
 
 ## 6. Boundaries
 

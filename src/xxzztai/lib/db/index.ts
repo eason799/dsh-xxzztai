@@ -578,6 +578,36 @@ const MIGRATIONS: ((db: DB) => void)[] = [
     )`);
     db.exec("CREATE INDEX IF NOT EXISTS idx_snapshots_novel_day ON world_snapshots(novel_id, day)");
   },
+  // v15：记忆修订与产物收据。采纳或撤回候选时各写一条 revision；失败事务不递增。
+  // run_id 不建外键：审计要在候选运行记录被清理后仍能回查。
+  (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS memory_revisions (
+      id TEXT PRIMARY KEY,
+      novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+      run_id TEXT,
+      revision INTEGER NOT NULL,
+      operation TEXT NOT NULL,
+      entity_kind TEXT NOT NULL DEFAULT '',
+      target_id TEXT,
+      summary TEXT NOT NULL DEFAULT '',
+      before TEXT NOT NULL DEFAULT '{}',
+      after TEXT NOT NULL DEFAULT '{}',
+      receipt TEXT NOT NULL DEFAULT '{}',
+      reason TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      UNIQUE (novel_id, revision)
+    )`);
+    db.exec("CREATE INDEX IF NOT EXISTS idx_revisions_novel ON memory_revisions(novel_id, revision DESC)");
+    db.exec(`CREATE TABLE IF NOT EXISTS memory_artifacts (
+      id TEXT PRIMARY KEY,
+      novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+      revision_id TEXT NOT NULL REFERENCES memory_revisions(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      payload TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
+    )`);
+    db.exec("CREATE INDEX IF NOT EXISTS idx_artifacts_revision ON memory_artifacts(revision_id, kind)");
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

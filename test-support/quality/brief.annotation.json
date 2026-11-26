@@ -1,0 +1,55 @@
+{
+  "cases": [
+    {
+      "name": "hard contracts survive trimming",
+      "budget": 1000,
+      "sections": [
+        { "id": "work-info", "title": "作品信息", "text": "书名", "tokens": 200, "priority": 91, "protected": true },
+        { "id": "canon-events", "title": "正典事件", "text": "已成立的事实", "tokens": 300, "priority": 24, "protected": true },
+        { "id": "characters", "title": "角色资料", "text": "角色", "tokens": 400, "priority": 25 },
+        { "id": "world", "title": "世界观设定", "text": "设定", "tokens": 500, "priority": 20 }
+      ],
+      "expectIncluded": ["work-info", "canon-events", "world"],
+      "expectDropped": ["characters"],
+      "expectOverBudget": false,
+      "expectMarkdownContains": "【正典事件】"
+    },
+    {
+      "name": "lowest priority drops first",
+      "budget": 700,
+      "sections": [
+        { "id": "work-info", "title": "作品信息", "text": "书名", "tokens": 100, "priority": 91, "protected": true },
+        { "id": "selection", "title": "选中片段", "text": "选区", "tokens": 200, "priority": 100, "protected": true },
+        { "id": "instruction", "title": "作者补充指令", "text": "指令", "tokens": 300, "priority": 80, "protected": true },
+        { "id": "foreshadows", "title": "伏笔清单", "text": "伏笔", "tokens": 100, "priority": 10 },
+        { "id": "recall", "title": "翻旧账", "text": "旧账", "tokens": 100, "priority": 12 }
+      ],
+      "expectIncluded": ["foreshadows"],
+      "expectDropped": ["recall"]
+    },
+    {
+      "name": "unlimited budget keeps everything",
+      "budget": 0,
+      "sections": [
+        { "id": "work-info", "title": "作品信息", "text": "书名", "tokens": 200, "priority": 91, "protected": true },
+        { "id": "characters", "title": "角色资料", "text": "角色", "tokens": 400, "priority": 25 },
+        { "id": "recall", "title": "翻旧账", "text": "旧账", "tokens": 100, "priority": 12 }
+      ],
+      "expectIncluded": ["work-info", "characters", "recall"],
+      "expectDropped": [],
+      "expectOverBudget": false
+    },
+    {
+      "name": "protected sections may exceed budget",
+      "budget": 200,
+      "sections": [
+        { "id": "work-info", "title": "作品信息", "text": "书名", "tokens": 300, "priority": 91, "protected": true },
+        { "id": "canon-events", "title": "正典事件", "text": "事实", "tokens": 200, "priority": 24, "protected": true },
+        { "id": "world", "title": "世界观设定", "text": "设定", "tokens": 100, "priority": 20 }
+      ],
+      "expectIncluded": ["work-info", "canon-events"],
+      "expectDropped": ["world"],
+      "expectOverBudget": true
+    }
+  ]
+}

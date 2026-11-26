@@ -20,11 +20,11 @@
   "license": "PolyForm-Noncommercial-1.0.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/xxzztai/dsh-xxzztai.git"
+    "url": "git+https://github.com/eason799/dsh-xxzztai.git"
   },
-  "homepage": "https://github.com/xxzztai/dsh-xxzztai#readme",
+  "homepage": "https://github.com/eason799/dsh-xxzztai#readme",
   "bugs": {
-    "url": "https://github.com/xxzztai/dsh-xxzztai/issues"
+    "url": "https://github.com/eason799/dsh-xxzztai/issues"
   },
   "keywords": [
     "dsh",
@@ -71,7 +71,8 @@
     "check": "npm run typecheck && node scripts/check.mjs && node scripts/check-i18n.mjs",
     "check:i18n": "node scripts/check-i18n.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "test": "npm run typecheck && node scripts/build.mjs && node scripts/check.mjs && node scripts/check-i18n.mjs && node scripts/smoke.mjs",
+    "quality:eval": "node scripts/quality-eval.mjs",
+    "test": "npm run typecheck && node scripts/build.mjs && node scripts/check.mjs && node scripts/check-i18n.mjs && node scripts/smoke.mjs && npm run quality:eval",
     "reinstall": "node scripts/reinstall.mjs",
     "build:site": "node scripts/build-site.mjs",
     "check:site": "node scripts/check-site.mjs",

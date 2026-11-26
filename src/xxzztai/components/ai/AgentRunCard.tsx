@@ -83,6 +83,7 @@ export function AgentRunCard({runId,novelId,initial,thought,liveReply,streaming,
   const [expanded,setExpanded]=React.useState<string|null>(null);
   const [expandedMaterial,setExpandedMaterial]=React.useState<string|null>(null);
   const [confirmation,setConfirmation]=React.useState<{ op: "delete" | "discard"; changes: AgentChange[] } | null>(null);
+  const [rejectReason,setRejectReason]=React.useState("");
   const materialDetailsId=React.useId();
   const materialButtons=React.useRef<Record<string,HTMLButtonElement|null>>({});
   const chapterActionButtons=React.useRef<Record<string,HTMLButtonElement|null>>({});
@@ -139,6 +140,18 @@ export function AgentRunCard({runId,novelId,initial,thought,liveReply,streaming,
     (change.chapterPair?.kind === "merge" && change.chapterPair.blockers.length),
   );
   const isPicked=(change:AgentChange)=>!isBlocked(change) && (picked[change.id]??!change.evidence?.length);
+  const verdictLabel=(verdict:"green"|"yellow"|"red")=>tr(verdict==="red"?"致命":verdict==="yellow"?"警告":"通过");
+  const verdictControl=(c:AgentChange)=>{
+    if(c.state!=="pending") return c.verdict?<span className="shrink-0 rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] text-ink-3">{verdictLabel(c.verdict)}</span>:null;
+    return <select aria-label={tr("复核结论")} value={c.verdict??""} disabled={busy||running||disabled}
+      className="shrink-0 rounded border border-line bg-surface px-1 py-0.5 text-[10px] text-ink-3"
+      onChange={event=>{const verdict=event.target.value;if(!verdict)return;void mutate(async()=>apiPatch<AgentRun>(`/api/ai/agent/${run.id}`,{op:"verdict",changeId:c.id,verdict,novelId:run.novelId}));}}>
+      <option value="">{tr("未复核")}</option>
+      <option value="green">{tr("通过")}</option>
+      <option value="yellow">{tr("警告")}</option>
+      <option value="red">{tr("致命")}</option>
+    </select>;
+  };
   const apply=(changes:AgentChange[])=>mutate(async()=>{
     const result=await commitAgent(run,{selections:changes.map(c=>({id:c.id,fields:fields[c.id]}))},bridge);
     const chapter=result.changes.find(c=>changes.some(selected=>selected.id===c.id)&&c.kind==="chapter"&&c.op!=="delete"&&c.state==="applied");
@@ -182,11 +195,14 @@ export function AgentRunCard({runId,novelId,initial,thought,liveReply,streaming,
         {isPending?<input aria-label={tr("选择{title}",{title:c.title})} type="checkbox" checked={isPicked(c)} disabled={busy||running||disabled} onChange={e=>setPicked(p=>({...p,[c.id]:e.target.checked}))}/>:<Check className="size-3 text-jade"/>}
         <button type="button" className="min-w-0 flex-1 truncate text-left font-serif text-[16px] tracking-[0.035em] text-ink" onClick={()=>setExpanded(expanded===c.id?null:c.id)}>{c.title||tr("章节正文")}</button>
         <span className="shrink-0 text-[10px] text-ink-3">{c.state==="applied"?tr("已应用"):c.state==="reverted"?tr("已撤回"):c.state==="rejected"?tr("已丢弃"):beforeWords?tr("修改"):tr("新建")}</span>
+        {verdictControl(c)}
       </div>
       <div className="my-2 flex items-center justify-between text-[10px] text-ink-4">
         <span>{run.model}</span>
         <span className="tabular-nums">{beforeWords?tr("{before} → {after} 字",{before:beforeWords,after:afterWords}):tr("{count} 字",{count:afterWords})}{beforeWords?tr("（{delta}）",{delta:`${delta>0?"+":""}${delta}`}):""}</span>
       </div>
+      {c.rejectRound?<p className="mb-1 text-[10px] text-danger">{tr("已连续驳回 {count} 次",{count:c.rejectRound})}</p>:null}
+      {c.verdictNote?<p className="mb-1 text-[10px] leading-relaxed text-ink-3">{tr("复核意见：{note}",{note:c.verdictNote})}</p>:null}
       <p className={`whitespace-pre-wrap font-serif text-[14px] leading-[2] text-ink-2 ${expanded===c.id?"":"line-clamp-5"}`}>{stripHtml(String(c.after.content||""))}</p>
       <button type="button" className="my-2 flex w-full items-center justify-center gap-1 text-[11px] text-ink-3" onClick={()=>setExpanded(expanded===c.id?null:c.id)}><ChevronDown className="size-3"/>{expanded===c.id?tr("收起"):tr("展开全文")}</button>
       {c.state==="applied"?<Button className="w-full justify-center border-accent/20 bg-accent/5 py-2 text-accent hover:bg-accent/10" size="sm" variant="secondary" icon={<BookOpen className="size-3"/>} disabled={running||busy||disabled} onClick={()=>openTarget({kind:"chapter",id:c.appliedId||c.targetId||c.id,title:c.title,changeId:c.id})}>{tr("打开正文 · 继续编辑")}</Button>:null}
@@ -213,6 +229,7 @@ export function AgentRunCard({runId,novelId,initial,thought,liveReply,streaming,
         {pending && showBatchApply ? <input type="checkbox" aria-label={tr("选择{title}", { title: c.title })} checked={isPicked(c)} disabled={busy || running || disabled || blocked} onChange={event => setPicked(value => ({ ...value, [c.id]: event.target.checked }))} /> : null}
         <span className="min-w-0 flex-1 break-words font-medium">{label}</span>
         {!pending ? <span className="shrink-0 text-ink-3">{tr(c.state === "applied" ? "已应用" : c.state === "reverted" ? "已撤回" : "已丢弃")}</span> : null}
+        {verdictControl(c)}
       </div>
       {split ? <>
         <p className="break-words text-ink-3">{tr(split.existing ? "截短原章，保留已有章节「{title}」并放在原章之后。" : "截短原章，并在其后插入新章「{title}」。", { title: split.title })}</p>
@@ -306,8 +323,11 @@ export function AgentRunCard({runId,novelId,initial,thought,liveReply,streaming,
         <span className="min-w-0 break-words text-[13px] font-medium text-ink">{title}</span>
         <span className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] ${entityTone(c.kind)}`}>{tr(ENTITY_LABEL[c.kind])}</span>
         <span className="ml-auto shrink-0 text-[10px] text-ink-4">{c.state==="applied"?(deleting?tr("已删除"):tr("已应用")):c.state==="reverted"?tr("已撤回"):c.state==="rejected"?tr("已丢弃"):deleting?<span className="text-danger">{tr("删除整条")}</span>:c.before?tr("修改"):tr("新建")}</span>
+        {verdictControl(c)}
       </div>
       {c.reason && !run.request.includes(c.reason)?<p className="mt-1.5 text-[11px] leading-relaxed text-ink-3">{c.reason}</p>:null}
+      {c.rejectRound?<p className="mt-1 text-[10px] text-danger">{tr("已连续驳回 {count} 次",{count:c.rejectRound})}</p>:null}
+      {c.verdictNote?<p className="mt-1 text-[10px] leading-relaxed text-ink-3">{tr("复核意见：{note}",{note:c.verdictNote})}</p>:null}
       {deleting
         ? <div className="mt-2 rounded-lg border border-danger/20 bg-danger/[0.03] p-2.5 opacity-80">
             {canPreviewMaterial(c.kind)
@@ -355,6 +375,7 @@ export function AgentRunCard({runId,novelId,initial,thought,liveReply,streaming,
     {running && run.references.length?<details className="px-1 py-1 text-[11px] text-ink-3"><summary className="cursor-pointer">{tr("已读取资料 · {count}",{count:run.references.length})}</summary><div className="my-2 flex flex-wrap gap-1.5">{run.references.map(chip)}</div></details>:null}
     {reply.trim()?<AgentReply text={reply} streaming={Boolean(streamedText)}/>:null}
     {settled && Boolean(run.incomplete)?<p className="px-1 py-1 text-[12px] text-danger" role="status">{tr("有 {count} 项操作未完成，详情见执行记录。",{count:run.incomplete!})}</p>:null}
+    {run.needsRecalibration?<p className="mx-1 mb-2 rounded-md border border-danger/20 bg-danger/[0.04] px-2 py-1.5 text-[11px] text-danger" role="status">{tr("需要重新校准设定")}</p>:null}
     {settled && validationStopped?<p className="px-1 py-1 text-[13px] leading-relaxed text-ink-2" role="status">{
       applied.length ? tr("已应用 {count} 项改动。", { count:applied.length })
         : pending.length ? tr("已准备 {count} 项候选，等待你确认。", { count:pending.length })
@@ -437,7 +458,14 @@ export function AgentRunCard({runId,novelId,initial,thought,liveReply,streaming,
           :confirmation.changes.some(c => c.chapterDirectory?.kind === "delete")
           ?tr("应用后将删除选中的章节及其他待删除项。可以撤回本轮。")
           :tr("应用这些改动将删除 {count} 条资料。应用后可以撤回本轮。",{count:confirmation.changes.filter(c=>c.op==="delete").length})
-        :tr("丢弃「{title}」的候选改动？",{title:confirmation.changes[0].title||tr(ENTITY_LABEL[confirmation.changes[0].kind])})}
+        :<div className="space-y-2">
+          <p>{tr("丢弃「{title}」的候选改动？",{title:confirmation.changes[0].title||tr(ENTITY_LABEL[confirmation.changes[0].kind])})}</p>
+          <label className="block text-[11px] text-ink-3">{tr("驳回理由")}
+            <input aria-label={tr("驳回理由")} value={rejectReason} maxLength={500} placeholder={tr("可选，写明哪里不符合要求")}
+              className="mt-1 w-full rounded-md border border-line bg-surface px-2 py-1.5 text-[12px] text-ink"
+              onChange={event=>setRejectReason(event.target.value)}/>
+          </label>
+        </div>}
       confirmText={confirmation.op==="delete"?(confirmation.changes.some(c => c.chapterPair?.kind === "merge") ? "确认合并章节" : "确认删除"):"丢弃此项"}
       onClose={()=>setConfirmation(null)}
       onConfirm={()=>{
@@ -446,8 +474,10 @@ export function AgentRunCard({runId,novelId,initial,thought,liveReply,streaming,
         else {
           setExpandedMaterial(null);
           const change = confirmation.changes[0];
+          const reason = rejectReason.trim();
           void mutate(async () => {
-            const result = await apiPatch<AgentRun>(`/api/ai/agent/${run.id}`, { op: "reject", changeId: change.id, novelId: run.novelId });
+            const result = await apiPatch<AgentRun>(`/api/ai/agent/${run.id}`, { op: "reject", changeId: change.id, novelId: run.novelId, reason });
+            setRejectReason("");
             if (change.kind === "blueprint") notifyDataChanged("blueprint-review");
             return result;
           });

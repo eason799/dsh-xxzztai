@@ -1,5 +1,6 @@
 import * as repo from "@/lib/repo";
 import { all, get, run as sql, tx } from "@/lib/db";
+import { recordMemoryRevision, type AuditedChange } from "@/lib/db/memory-revisions";
 import { ApiError } from "@/lib/api-utils";
 import { countWords, stripHtml, uid } from "@/lib/ui/cn";
 import { sameFields, validatePatch } from "./schema";
@@ -293,6 +294,7 @@ function write(kind: EntityKind,id: string | null,novelId: string, patch: Fields
 export function applyChanges(id: string, selections: {id:string; fields?:string[]; blocks?:string[]}[]): AgentRun {
   return tx(()=>{
     const value = getRun(id);
+    const audit: AuditedChange[] = [];
     if (value.status==="running") throw new ApiError("任务还在运行",409);
     const seen = new Set<string>();
     // Save prose before its dependent notes. Run deletions after edits, deepest settings first.
@@ -315,6 +317,13 @@ export function applyChanges(id: string, selections: {id:string; fields?:string[
         else if (change.chapterPair) applyChapterPair(value, change);
         else if (change.chapterBatch) applyChapterBatch(value, change);
         else applyChapterDirectoryAction(value, change);
+        change.verdict = "green";
+        const appliedId = change.appliedId ?? change.targetId ?? null;
+        const deleted = change.op === "delete" || change.chapterDirectory?.kind === "delete";
+        audit.push({ changeId: change.id, kind: change.kind, targetId: appliedId,
+          before: change.before ?? null,
+          after: !deleted && appliedId ? readEntity(change.kind, appliedId, value.novelId) ?? null : null,
+          reason: change.reason });
         continue;
       }
       const dependency = value.changes.find(c=>c.id===change.targetId);
@@ -327,6 +336,9 @@ export function applyChanges(id: string, selections: {id:string; fields?:string[
         assertDeletable(change.kind,target!,value.novelId);
         deleteEntity(change.kind,target!);
         change.saved=change.before!; change.appliedId=target!; change.state="applied";
+        change.verdict = "green";
+        audit.push({ changeId: change.id, kind: change.kind, targetId: target ?? null,
+          before: change.before ?? null, after: null, reason: change.reason });
         continue;
       }
       if (!sameFields(current,change.before)) throw new ApiError(`「${change.title}」在生成后已有修改，请核对后重新生成`,409);
@@ -369,7 +381,11 @@ export function applyChanges(id: string, selections: {id:string; fields?:string[
       // For singleton documents, targetId is the parent identity, not the row identity.
       if (["blueprint","outline","volume-outline"].includes(change.kind)) change.appliedId=target!;
       change.after=patch;
+      change.verdict = choice.fields !== undefined || choice.blocks !== undefined ? "yellow" : "green";
+      audit.push({ changeId: change.id, kind: change.kind, targetId: change.appliedId ?? target ?? null,
+        before: current ?? null, after: saved, reason: change.reason });
     }
+    recordMemoryRevision({ novelId: value.novelId, runId: value.id, operation: "apply", changes: audit });
     saveRun(value);
     return value;
   });
@@ -417,6 +433,13 @@ export function undoChanges(id: string): AgentRun {
       restoreDeleted(c,value.novelId);
       c.state="reverted";
     }
+    const audit: AuditedChange[] = value.changes.filter(c => c.state === "reverted").map(c => ({
+      changeId: c.id, kind: c.kind, targetId: c.appliedId ?? c.targetId,
+      before: c.saved ?? null,
+      after: c.appliedId ? readEntity(c.kind, c.appliedId, value.novelId) ?? null : c.before ?? null,
+      reason: "撤回候选",
+    }));
+    recordMemoryRevision({ novelId: value.novelId, runId: value.id, operation: "undo", changes: audit });
     saveRun(value); return value;
   });
 }

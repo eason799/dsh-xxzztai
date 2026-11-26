@@ -58,6 +58,11 @@ export interface AgentChange {
   saved?: Fields;
   appliedId?: string;
   state: "pending" | "applied" | "rejected" | "reverted";
+  /** 三色灯复核：red 一票驳回，yellow 带警告采纳，green 直接采纳。 */
+  verdict?: "green" | "yellow" | "red";
+  verdictNote?: string;
+  /** 同一对象跨轮连续被打回的次数；到 3 次触发全局校准。 */
+  rejectRound?: number;
 }
 export function isChapterOperation(change: AgentChange): boolean {
   return Boolean(change.chapterSplit || change.chapterDirectory || change.chapterPair || change.chapterBatch)
@@ -88,6 +93,7 @@ export interface AgentRun {
   materialPolicy?: "auto" | "skip";
   summary: string; error: string; steps: AgentStep[]; changes: AgentChange[];
   recap?: boolean;
+  needsRecalibration?: boolean;
   incomplete?: number;
   stoppedOnValidation?: boolean;
   answering?: boolean;

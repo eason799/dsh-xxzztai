@@ -8,7 +8,7 @@
  *
  * UI 的「上下文抽屉」直接消费 ContextSectionMeta[]，做到所见即所发。
  */
-import { BLUEPRINT_TENSION_LABEL, AXIOM_KIND_LABEL, AXIOM_PRECISION_LABEL, COGNITION_CERTAINTY_LABEL, FORESHADOW_CLEANUP_THRESHOLD, FORESHADOW_PRIORITY_LABEL, LOCATION_KIND_LABEL, MEMORY_STATUS_LABEL, RELATIONSHIP_DEBT_KIND_LABEL, type Chapter, type Character, type CognitionCertainty, type ContextConfig, type ID, type Location, type WorldSetting, type WorldSnapshot } from "@/lib/types";
+import { BLUEPRINT_TENSION_LABEL, AXIOM_KIND_LABEL, AXIOM_PRECISION_LABEL, COGNITION_CERTAINTY_LABEL, FORESHADOW_CLEANUP_THRESHOLD, FORESHADOW_PRIORITY_LABEL, LOCATION_KIND_LABEL, MEMORY_STATUS_LABEL, RELATIONSHIP_DEBT_KIND_LABEL, type Chapter, type Character, type CognitionCertainty, type ContextConfig, type EmergenceEvent, type Foreshadow, type ID, type Location, type MemoryEntry, type WorldSetting, type WorldSnapshot } from "@/lib/types";
 import type { TranslateParams } from "@/lib/i18n/core";
 import type { RuntimeKey } from "@/lib/i18n/runtime-keys";
 import {
@@ -55,6 +55,7 @@ export type ContextSectionId =
   | "axioms"
   | "canon-events"
   | "foreshadows"
+  | "recall"
   | "selection"
   | "mentions";
 
@@ -186,6 +187,103 @@ function relevanceScore(values: string[], relevanceText: string, pinned = false,
     const needle = value.trim().toLocaleLowerCase();
     return needle.length > 1 && relevanceText.includes(needle) ? total + 50 : total;
   }, 0);
+}
+
+type RecallPermission = "precise" | "recall" | "gist" | "feeling";
+
+const RECALL_PERMISSION_LABEL: Record<RecallPermission, string> = {
+  precise: "可写细节",
+  recall: "细节在库，先翻再写",
+  gist: "只写大意与情绪",
+  feeling: "只写感觉",
+};
+
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
+/** 没有逐字引文就不能声称保真；作者登记与较长原文描述只提高可信度，不伪造 quote。 */
+function recallPermission(accessibility: number, fidelity: number): RecallPermission {
+  if (fidelity >= 0.7 && accessibility >= 0.55) return "precise";
+  if (fidelity >= 0.7) return "recall";
+  if (fidelity >= 0.3) return "gist";
+  return "feeling";
+}
+
+function memoryScores(entry: MemoryEntry) {
+  const familiarity = clamp01(0.12 + entry.weight * 0.16);
+  const accessibility = clamp01((entry.status === "active" ? 0.72 : entry.status === "unresolved" ? 0.58 : 0.42) + entry.weight * 0.03);
+  const fidelity = clamp01(0.26 + (entry.note?.trim() ? 0.18 : 0) + (entry.content.length >= 24 ? 0.1 : 0));
+  return { familiarity, accessibility, fidelity };
+}
+
+function foreshadowScores(foreshadow: Foreshadow) {
+  const familiarity = clamp01(0.25 + (foreshadow.priority === "high" ? 0.3 : foreshadow.priority === "normal" ? 0.2 : 0.1) +
+    (foreshadow.status === "advanced" ? 0.15 : 0));
+  const accessibility = clamp01((foreshadow.status === "advanced" ? 0.82 : 0.68) + (foreshadow.expectedPayoff.trim() ? 0.05 : 0));
+  const fidelity = clamp01(0.24 + (foreshadow.description.length >= 24 ? 0.16 : 0) +
+    (foreshadow.notes.trim() ? 0.16 : 0) + (foreshadow.expectedPayoff.trim() ? 0.1 : 0));
+  return { familiarity, accessibility, fidelity };
+}
+
+function canonScores(event: EmergenceEvent) {
+  const familiarity = clamp01(0.55 + (event.actors.length ? 0.1 : 0) + (event.parentEventId ? 0.1 : 0));
+  const accessibility = 0.9;
+  const fidelity = clamp01(0.24 + (event.source === "manual" ? 0.26 : 0) +
+    (event.worldDelta.length >= 24 ? 0.16 : 0) + (event.causality.length >= 24 ? 0.14 : 0) +
+    (event.consequences.length ? 0.08 : 0));
+  return { familiarity, accessibility, fidelity };
+}
+
+function recallLine(candidate: {
+  label: string; title: string; detail: string;
+  familiarity: number; accessibility: number; fidelity: number;
+}): string {
+  const permission = recallPermission(candidate.accessibility, candidate.fidelity);
+  const scores = `熟 ${candidate.familiarity.toFixed(1)} / 可及 ${candidate.accessibility.toFixed(1)} / 保真 ${candidate.fidelity.toFixed(1)}`;
+  return `- [翻旧账] ${candidate.label}《${candidate.title}》：${preview(candidate.detail, 72)}［${scores} → ${RECALL_PERMISSION_LABEL[permission]}］`;
+}
+
+function buildRecallSection(input: {
+  novelId: ID;
+  characters: Character[];
+  chapterIndex: number | null;
+  relevanceText: string;
+  explicitCharacterIds: Set<string>;
+}): string {
+  const { novelId, characters, chapterIndex, relevanceText, explicitCharacterIds } = input;
+  type Candidate = Parameters<typeof recallLine>[0] & { score: number };
+  const candidates: Candidate[] = [];
+  const push = (candidate: Omit<Candidate, "score">, values: string[]) => {
+    const score = relevanceScore(values, relevanceText) +
+      candidate.fidelity * 50 + candidate.accessibility * 30 + candidate.familiarity * 20;
+    candidates.push({ ...candidate, score });
+  };
+
+  for (const character of filterAiVisible(characters)
+    .filter((entry) => isAiVisibleAtChapter(entry, chapterIndex) || explicitCharacterIds.has(entry.id))) {
+    for (const memory of character.memories.filter((entry) => entry.weight >= 3).slice(0, 3)) {
+      const scores = memoryScores(memory);
+      push({ label: `角色记忆`, title: character.name,
+        detail: `${memory.content}${memory.note ? `（注：${memory.note}）` : ""}${memory.status ? `［${MEMORY_STATUS_LABEL[memory.status]}］` : ""}`,
+        ...scores }, [character.name, memory.content]);
+    }
+  }
+  for (const foreshadow of listForeshadows(novelId)
+    .filter((entry) => entry.status === "planted" || entry.status === "advanced").slice(0, 8)) {
+    const scores = foreshadowScores(foreshadow);
+    push({ label: "伏笔旧账", title: foreshadow.title,
+      detail: `${foreshadow.description}${foreshadow.expectedPayoff ? `，预期回收：${foreshadow.expectedPayoff}` : ""}`,
+      ...scores }, [foreshadow.title, foreshadow.description]);
+  }
+  for (const event of listEmergenceEvents(novelId).slice(0, 6)) {
+    const scores = canonScores(event);
+    push({ label: "正典事件", title: event.title,
+      detail: `${event.description}${event.worldDelta ? ` → ${event.worldDelta}` : ""}${event.consequences.length ? `；后果：${event.consequences.join("、")}` : ""}`,
+      ...scores }, [event.title, event.description, ...event.actors]);
+  }
+
+  return candidates.sort((left, right) => right.score - left.score).slice(0, 12).map(recallLine).join("\n");
 }
 
 /** 认知档位展示顺序：确知 → 存疑 → 误信。 */
@@ -673,6 +771,10 @@ export function assembleContext(input: AssembledContextInput): AssembledContext 
     }
     sections.push(buildSection("foreshadows", "伏笔清单", lines.join("\n"), 10));
   }
+
+  // 5b. 翻旧账：按保真度给出写权限，避免把模糊旧事当作可逐字引用的细节。
+  const recallText = buildRecallSection({ novelId, characters, chapterIndex, relevanceText, explicitCharacterIds });
+  if (recallText) sections.push(buildSection("recall", "翻旧账（按写权限）", recallText, 12, "翻旧账（按写权限）"));
 
   // 6. 选中片段 / @ 引用（最高优先级：这是用户明确要求处理的内容）
   if (config.includeSelection && input.selection?.trim()) {

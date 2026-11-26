@@ -738,7 +738,21 @@ export const ai: Record<string, TranslateValue> = {
   "章纲校准": "Outline sync",
   "世界快照": "World snapshot",
   "世界快照 · 第 {day} 天": "World snapshot · day {day}",
+  "翻旧账（按写权限）": "Recall ledger (writing permission)",
   "模型没有返回任何内容": "The model returned nothing.",
   "文风提炼失败，请重试": "Style extraction failed. Try again.",
+  // 三色灯复核与连续打回熔断。
+  "复核结论": "Review verdict",
+  "未复核": "Not reviewed",
+  "通过": "Pass",
+  "警告": "Warning",
+  "致命": "Blocking",
+  "已连续驳回 {count} 次": "Rejected {count} times in a row",
+  "复核意见：{note}": "Review note: {note}",
+  "需要重新校准设定": "Settings need recalibration",
+  "驳回理由": "Reason for rejection",
+  "可选，写明哪里不符合要求": "Optional: say what did not meet the requirement",
+  "同一处改动已被连续打回三次，请先重新校准世界、剧情与人物设定，再生成新候选。":
+    "This change has been rejected three times in a row. Recalibrate the world, plot and characters before generating another candidate.",
 }
 

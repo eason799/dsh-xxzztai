@@ -5,6 +5,7 @@ import { stripHtml, uid } from "@/lib/ui/cn"
 import type { AiStreamEvent } from "@/lib/types"
 import { messageTokens, type Complete } from "./complete"
 import { stageFields } from "./changes"
+import { runDelegates } from "./delegate"
 import { proposalReceipt } from "./receipt"
 import { TOOL_RECEIPT_LIMIT } from "./read-page"
 import { proposeDelete } from "./store"
@@ -13,12 +14,12 @@ import { stageChapterDirectoryAction } from "./chapter-directory"
 import { stageChapterPair } from "./chapter-pair"
 import { stageChapterBatch, suggestChapterTailRepair } from "./chapter-batch"
 import { streamThoughts } from "./thoughts"
-import { deleteChapterSchema, deleteSchema, itemSchema, mergeChaptersSchema, moveChapterBlocksSchema, moveChapterSchema, organizeChaptersSchema, proseSchema, readSchema, renameChapterSchema, searchSchema, splitChapterSchema, writeSchema } from "./tools"
+import { delegateSchema, deleteChapterSchema, deleteSchema, itemSchema, mergeChaptersSchema, moveChapterBlocksSchema, moveChapterSchema, organizeChaptersSchema, proseSchema, readSchema, renameChapterSchema, searchSchema, splitChapterSchema, writeSchema } from "./tools"
 import { ENTITY_LABEL, type AgentChange, type AgentRequest, type AgentRun, type AgentStep, type Fields } from "./types"
 import type { Workspace } from "./workspace"
 
 const labels: Record<string, string> = {
-  search: "查找相关资料", read: "读取材料", write: "准备资料改动", edit_prose: "写作与修订", delete: "准备删除资料", split_chapter: "准备拆章",
+  search: "查找相关资料", read: "读取材料", delegate: "并行调研", write: "准备资料改动", edit_prose: "写作与修订", delete: "准备删除资料", split_chapter: "准备拆章",
   move_chapter: "准备移动章节", rename_chapter: "准备重命名章节", delete_chapter: "准备删除章节",
   merge_chapters: "准备合并章节", move_chapter_blocks: "准备跨章移动段落",
   organize_chapters: "准备批量整理章节",
@@ -123,6 +124,17 @@ export async function* runTools(input: {
           if (args.kind === "archive") step.detail = "已读取该章故事档案"
         }
         return result
+      }
+      if (call.name === "delegate") {
+        const args = delegateSchema.parse(raw)
+        const outcomes = await runDelegates({ tasks: args.tasks, request, workspace, complete, budget, signal })
+        const failed = outcomes.filter(outcome => !outcome.ok).length
+        step.detail = "{count} 项并行调研完成，{failed} 项未完成"
+        step.detailValues = { count: outcomes.length, failed }
+        if (failed) step.status = outcomes.length === failed ? "error" : "partial"
+        return { ok: failed === 0, tasks: outcomes.map(({ role, question, sources, findings, ok, error }) =>
+          ({ role, question, sources, findings, ok, ...(error ? { error } : {}) })),
+          hint: "Findings are evidence only. Stage any change with write or edit_prose for author review." }
       }
       if (call.name === "write") {
         const args = writeSchema.parse(raw)

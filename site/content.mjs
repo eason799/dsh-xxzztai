@@ -2,22 +2,22 @@
 // Manuscript text (demoParas, sampleBook) is author content and is deliberately not translated.
 
 export const links = {
-  repo: "https://github.com/xxzztai/dsh-xxzztai",
-  issues: "https://github.com/xxzztai/dsh-xxzztai/issues/new/choose",
-  releases: "https://github.com/xxzztai/dsh-xxzztai/releases/latest",
+  repo: "https://github.com/eason799/dsh-xxzztai",
+  issues: "https://github.com/eason799/dsh-xxzztai/issues/new/choose",
+  releases: "https://github.com/eason799/dsh-xxzztai/releases/latest",
   npm: "https://www.npmjs.com/package/dsh-xxzztai",
-  license: "https://github.com/xxzztai/dsh-xxzztai/blob/main/LICENSE",
+  license: "https://github.com/eason799/dsh-xxzztai/blob/main/LICENSE",
   legacy: "https://github.com/ZzimaR/dsh-yanfield",
   docs: {
     zh: {
-      features: "https://github.com/xxzztai/dsh-xxzztai/blob/main/docs/features.md",
-      ai: "https://github.com/xxzztai/dsh-xxzztai/blob/main/docs/ai-and-cost.md",
-      faq: "https://github.com/xxzztai/dsh-xxzztai/blob/main/docs/faq.md",
+      features: "https://github.com/eason799/dsh-xxzztai/blob/main/docs/features.md",
+      ai: "https://github.com/eason799/dsh-xxzztai/blob/main/docs/ai-and-cost.md",
+      faq: "https://github.com/eason799/dsh-xxzztai/blob/main/docs/faq.md",
     },
     en: {
-      features: "https://github.com/xxzztai/dsh-xxzztai/blob/main/docs/en/features.md",
-      ai: "https://github.com/xxzztai/dsh-xxzztai/blob/main/docs/en/ai-and-cost.md",
-      faq: "https://github.com/xxzztai/dsh-xxzztai/blob/main/docs/en/faq.md",
+      features: "https://github.com/eason799/dsh-xxzztai/blob/main/docs/en/features.md",
+      ai: "https://github.com/eason799/dsh-xxzztai/blob/main/docs/en/ai-and-cost.md",
+      faq: "https://github.com/eason799/dsh-xxzztai/blob/main/docs/en/faq.md",
     },
   },
 }

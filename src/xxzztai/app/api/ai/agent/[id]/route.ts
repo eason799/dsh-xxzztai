@@ -15,8 +15,29 @@ export const PATCH=handle<{id:string}>(async(request,{params})=>{
   const body=await readBody(request),value=getRun(params.id);
   if(typeof body.novelId!=="string"||value.novelId!==body.novelId)throw new ApiError("任务不属于该作品",404);
   if(value.status==="running") throw new ApiError("任务仍在运行",409);
-  if(body.op!=="reject") throw new ApiError("不支持的操作",400);
   const change=value.changes.find(c=>c.id===body.changeId);
   if(!change||change.state!=="pending") throw new ApiError("待确认改动不存在",409);
-  change.state="rejected";saveRun(value);return ok(value);
+  const note=typeof body.reason==="string"?body.reason.trim().slice(0,500):"";
+  if(body.op==="verdict"){
+    const verdict=String(body.verdict);
+    if(!["green","yellow","red"].includes(verdict))throw new ApiError("复核结论不合法",400);
+    change.verdict=verdict as "green"|"yellow"|"red";
+    change.verdictNote=note;
+    saveRun(value);return ok(value);
+  }
+  if(body.op!=="reject") throw new ApiError("不支持的操作",400);
+  change.state="rejected";
+  change.verdict="red";
+  change.verdictNote=note;
+  const previousRunId=value.requestContext?.previousRunId;
+  const previous=previousRunId?getRun(previousRunId):undefined;
+  const priorRejects=previous?.changes.filter(c=>c.state==="rejected"&&c.verdict==="red"&&
+    (c.targetId===change.targetId||c.title===change.title)).length??0;
+  change.rejectRound=priorRejects+1;
+  if(change.rejectRound>=3){
+    value.needsRecalibration=true;
+    value.recap=true;
+    value.summary="同一处改动已被连续打回三次，请先重新校准世界、剧情与人物设定，再生成新候选。";
+  }
+  saveRun(value);return ok(value);
 });

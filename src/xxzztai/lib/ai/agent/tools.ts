@@ -40,6 +40,19 @@ export const readSchema = z.strictObject({
   offset: z.number().int().nonnegative().default(0),
   limit: z.number().int().min(1).max(16000).default(12000),
 })
+export const delegateSchema = z.strictObject({
+  tasks: z.array(z.strictObject({
+    role: z.enum(["world", "plot", "character", "prose", "review"]).describe("The single specialty this isolated researcher may judge."),
+    question: z.string().trim().min(4).max(600).describe("A self-contained question; the subagent has no conversation memory."),
+    sources: z.array(z.strictObject({
+      kind: z.enum(["chapter", ...outlineKinds, ...cardKinds, "archive"]),
+      id: id.describe("ID from search or current context."),
+      field: z.string().min(1).optional(),
+      offset: z.number().int().nonnegative().default(0),
+      limit: z.number().int().min(200).max(4000).default(2400).describe("Keep the slice small; only this excerpt reaches the subagent."),
+    })).min(1).max(4),
+  })).min(2).max(5),
+})
 export const writeSchema = z.strictObject({ reason, items: z.array(z.unknown()).min(1).max(20) })
 const proseTarget = {
   reason,
@@ -121,6 +134,7 @@ export const organizeChaptersSchema = z.strictObject({
 const definitions = {
   search: [searchSchema, "Find chapters or cards by name, title or alias. Omit kind for the book overview."],
   read: [readSchema, "Read a specific chapter, outline, card or archive. Follow nextOffset to read long material."],
+  delegate: [delegateSchema, "Fan out 2-5 isolated read-only researchers in parallel. Each gets only the listed source slices and one self-contained question. Use for independent checks before staging changes; results are evidence only and never write data."],
   write: [writeSchema.extend({ items: z.array(itemSchema).min(1).max(20) }), "Stage one or many cards or outlines. Modify only requested fields. Read existing targets first. Include evidence for fields taken from a prose candidate or when the author requests quotations. Put occupations in identity and narrative roles in role."],
   edit_prose: [proseSchema, "Stage prose for review. Patch only replaces an exact unique excerpt within one paragraph. For a duplicated chapter ending, use organize_chapters with duplicateTailIn; for a transition paragraph, use organize_chapters with transition. Selection needs an editor selection, append preserves prior prose, and rewrite is for new prose or a requested full rewrite."],
   split_chapter: [splitChapterSchema, "Stage a chapter split as one review item. Read the saved source chapter first, then quote the start of the first paragraph of the second half. This preserves the original paragraphs and puts the second half immediately after the source. When repairing a partial split, read and reuse the already saved second half."],

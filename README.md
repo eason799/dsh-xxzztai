@@ -11,7 +11,7 @@
 
 [![DSH 版本](https://img.shields.io/badge/DSH-%E2%89%A5%200.2.1--rc.5-4f7864?style=flat-square)](#安装)
 [![构建用 Node](https://img.shields.io/badge/Node-%E2%89%A5%2022.19-4f7864?style=flat-square)](https://nodejs.org)
-[![版本](https://img.shields.io/github/v/release/xxzztai/dsh-xxzztai?label=version&style=flat-square)](https://github.com/xxzztai/dsh-xxzztai/releases/latest)
+[![版本](https://img.shields.io/github/v/release/eason799/dsh-xxzztai?label=version&style=flat-square)](https://github.com/eason799/dsh-xxzztai/releases/latest)
 [![许可](https://img.shields.io/badge/license-PolyForm%20Noncommercial-a97f2b?style=flat-square)](LICENSE)
 
 [安装](#安装) · [第一次使用](#第一次使用) · [功能](#功能) · [AI 与费用](#ai-与费用) · [截图](#截图) · [数据与备份](#数据与备份) · [排障](#排障) · [开发](#开发) · [English](README.en.md)
@@ -19,7 +19,7 @@
 </div>
 
 > [!NOTE]
-> 小说写作台还在打磨中，界面与行为会继续调整。遇到问题、有想法，欢迎在 [Issues](https://github.com/xxzztai/dsh-xxzztai/issues/new/choose) 里说——用「Bug 报告 / 功能建议」模板带上环境与复现步骤会快很多；也欢迎直接提 PR。
+> 小说写作台还在打磨中，界面与行为会继续调整。遇到问题、有想法，欢迎在 [Issues](https://github.com/eason799/dsh-xxzztai/issues/new/choose) 里说——用「Bug 报告 / 功能建议」模板带上环境与复现步骤会快很多；也欢迎直接提 PR。
 
 [![小说写作台在 DeepSeek Harness 中的操作演示：从宿主侧栏进入书架，切换章纲与档案，预览 AI 上下文并审阅正文改动](docs/screenshots/xxzztai-in-dsh.gif)](docs/screenshots/xxzztai-in-dsh.gif)
 
@@ -54,7 +54,7 @@ dsh plugin --profile desktop add dsh-xxzztai
 
 安装完成后**完全退出 Harness 再重新打开**（只刷新页面不够：插件含宿主侧代码，需要重启进程）。
 
-如果需要离线安装，可以从 [GitHub Releases](https://github.com/xxzztai/dsh-xxzztai/releases/latest) 下载 `dsh-xxzztai.tgz`，再运行 `dsh plugin --profile <profile> add "<本地安装包路径>"`。
+如果需要离线安装，可以从 [GitHub Releases](https://github.com/eason799/dsh-xxzztai/releases/latest) 下载 `dsh-xxzztai.tgz`，再运行 `dsh plugin --profile <profile> add "<本地安装包路径>"`。
 
 确认装好：
 
@@ -131,6 +131,11 @@ dsh plugin --profile desktop add dsh-xxzztai
 - 助手根据本轮指令查找和读取资料，再生成待审阅的改动。批量改动的成功项可以先审阅，失败项可在「执行记录」查看。需要从新稿整理资料时，可在同一条指令里提出，候选会附上可核对的正文引文
 - 助手接入涌现系统：对话即可登记、修改、删除世界公理（候选经你确认后生效）；写作时遵守「角色只按自己的认知行动」，误信的条目只会长成误会与反转，不会被悄悄修正
 - 支持把常用指令存成提示词预设。工具栏「AI 助手」的续写、扩写、润色和去 AI 味快捷任务会使用对应的预设
+- 并行只读调研：助手可把独立的设定、剧情、人物、文笔与复核检查拆给多个子任务，各自只收到指定资料切片；调研结果只作依据，不会绕过逐项审阅
+- 翻旧账：上下文会列出角色记忆、伏笔与正典事件的熟悉度 / 可及性 / 保真度，并按保真度限制能写多细；没有逐字引文的旧事不会被当成可引用细节
+- 三色灯审阅：候选可标「通过 / 警告 / 致命」，致命一票驳回；同一对象连续 3 次打回会提示重新校准设定
+- 版本收据：采纳或撤回候选都会写入 SQLite 审计（单调递增 revision + 可校验 artifact），只读接口可按作品、修订或产物回查
+- 预算简报：按预算保留硬契约（作品信息、作者指令、正典事件等）并裁掉低优先级材料；`npm run quality:eval` 用标注样本回归裁剪决策
 
 ![正文审阅：绿色新增、红色删除，逐段决定保留或还原](docs/screenshots/review-light.png)
 

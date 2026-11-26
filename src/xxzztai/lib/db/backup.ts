@@ -22,6 +22,7 @@ const tables = [
   "novels", "volumes", "chapters", "chapter_versions", "novel_outlines", "volume_outlines", "chapter_blueprints",
   "characters", "world_settings", "locations", "foreshadows", "world_axioms", "emergence_anchors", "emergence_runs", "emergence_events",
   "story_archives", "story_timelines", "world_snapshots", "chat_sessions", "chat_messages", "prompt_presets", "ai_logs", "agent_runs", "codex_order",
+  "memory_revisions", "memory_artifacts",
   "providers", "app_settings", "word_snapshots",
 ] as const
 type Table = typeof tables[number]
@@ -120,6 +121,7 @@ const scopedLinks = [
   ["emergence_runs", "chapter_id", "chapters"],
   ["emergence_events", "run_id", "emergence_runs"],
   ["emergence_events", "chapter_id", "chapters"],
+  ["memory_artifacts", "revision_id", "memory_revisions"],
 ] as const
 
 function verifyLinks(db: DB): void {
@@ -239,7 +241,7 @@ function selectRows(rows: Rows, selected: Set<string>): Rows {
   ])) as Rows
 }
 
-const rowLinks = ["id", "novel_id", "volume_id", "chapter_id", "parent_id", "session_id", "run_id", "planted_chapter_id", "payoff_chapter_id"]
+const rowLinks = ["id", "novel_id", "volume_id", "chapter_id", "parent_id", "session_id", "run_id", "revision_id", "planted_chapter_id", "payoff_chapter_id"]
 
 function copyIds(rows: Rows): Map<string, string> {
   const ids = new Map<string, string>()

@@ -13,6 +13,7 @@
 export const RUNTIME_KEYS = [
   "卷纲（{title}）",
   "世界快照 · 第 {day} 天",
+  "翻旧账（按写权限）",
 ] as const;
 
 export type RuntimeKey = (typeof RUNTIME_KEYS)[number];

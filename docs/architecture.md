@@ -65,7 +65,8 @@ SQLite，默认 `$DSH_HOME/xxzztai/xxzztai.db`；可用 `XXZZTAI_DB_PATH` 或插
 | `story_archives` | 故事档案（摘要、状态、变动、时间线、冲突） |
 | `story_timelines` / `world_snapshots` | 故事时间线（快照间隔、故事第 0 天）与网格世界快照（按天的世界状态） |
 | `chat_sessions` / `chat_messages` | AI 会话与消息 |
-| `agent_runs`（及 changes 载荷） | 多步任务的运行记录、候选改动与状态 |
+| `agent_runs`（及 changes 载荷） | 多步任务的运行记录、候选改动与状态、三色灯结论与连续打回轮次 |
+| `memory_revisions` / `memory_artifacts` | 采纳 / 撤回的版本收据、哈希与逐项产物，供只读回查 |
 | `providers` / `app_settings` / `prompt_presets` | 模型服务、设置、提示词预设 |
 | `ai_logs` / `word_snapshots` | 用量日志、字数快照 |
 
@@ -76,17 +77,21 @@ SQLite，默认 `$DSH_HOME/xxzztai/xxzztai.db`；可用 `XXZZTAI_DB_PATH` 或插
 ```
 用户消息
   → POST /xxzztai/api/ai/agent（SSE）
-  → runAgent 决策循环（最多 12 轮）
+  → runAgent 决策循环（最多 20 轮）
       ├─ 读取资料（只读，按需）
+      ├─ delegate（只读并行调研；子任务只收资料切片，结果仅作依据）
       ├─ propose_changes（正文 diff / 资料补丁，落到 pending 候选）
       └─ 轮次/预算/失败次数保护
-  → 前端流式渲染执行过程与候选
-  → 正文区打开审阅：逐段 保留 / 还原
-  → 确认 → POST /xxzztai/api/ai/agent/:id/apply（服务端校验版本 + 事务写入）
-  → 可撤回（op:"undo"）
+  → 前端流式渲染执行过程与候选，「翻旧账」段给出写权限
+  → 正文区打开审阅：逐段 保留 / 还原，并可标通过 / 警告 / 致命
+  → 确认 → POST /xxzztai/api/ai/agent/:id/apply（服务端校验版本 + 事务写入 + revision 收据）
+  → 可撤回（op:"undo"，同样记 revision）
+  → GET /xxzztai/api/ai/brief 取预算简报；GET /xxzztai/api/memory/revisions 回查审计
 ```
 
 AI 的写作请求采用「稳定资料在前、当前正文与临时任务在后」的序列化顺序，重复正文会被去掉，以提高前缀缓存命中率。
+
+「翻旧账」段用熟悉度 / 可及性 / 保真度映射写权限：没有逐字引文的旧事只能写大意或感觉，不能冒充可引用细节。三色灯中「致命」会把候选置为 rejected 并阻断采纳；同一对象跨轮累计 3 次驳回时，任务进入 `needsRecalibration`，要求先重新校准设定。预算简报复用同一批上下文分节，但硬契约不参与裁剪；裁剪决策由 `scripts/quality-eval.mjs` 用标注样本回归。
 
 ## 六、边界与约束
 
