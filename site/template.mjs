@@ -7,7 +7,7 @@ const fill = (text, vars) => text.replace(/\{(\w+)\}/g, (_, key) => (vars[key] ?
 const lookup = (path, lang) => path.split(".").reduce((node, key) => node?.[key], key0(lang))
 const key0 = (lang) => ({ ...links, docs: links.docs[lang] })
 
-const iconSvg = `<svg viewBox="0 0 64 64" width="32" height="32" aria-hidden="true" focusable="false"><rect x="2.5" y="2.5" width="59" height="59" rx="15" fill="var(--paper)" stroke="var(--line-strong)" stroke-width="1.5"/><g fill="none" stroke="var(--danger)"><rect x="11" y="11" width="42" height="42" rx="5" stroke-width="2.6"/><path d="M32 11v42M11 32h42" stroke-width="1.6" stroke-dasharray="3 2.6" opacity=".7"/></g><path d="M22.5 18c1.6-1.4 4.6-.9 8 1.2 5.6 3.4 11.4 8.6 12.3 14.6.8 5.4-2.6 9.6-7.6 9.6-4.6 0-7.6-3.4-7.4-7.8.2-3.6-1-7.8-4.2-12.8-1.2-1.9-2.2-3.6-1.1-4.8Z" fill="var(--ink)"/></svg>`
+const iconSvg = `<svg viewBox="0 0 64 64" width="32" height="32" aria-hidden="true" focusable="false"><rect x="2" y="2" width="60" height="60" rx="16" fill="var(--ink)"/><rect x="6" y="6" width="52" height="52" rx="12" fill="var(--paper)"/><path d="M16 15h24l8 8v26H16z" fill="var(--surface)" stroke="var(--ink)" stroke-width="2.4" stroke-linejoin="round"/><path d="M40 15v8h8" fill="none" stroke="var(--ink)" stroke-width="2.4" stroke-linejoin="round"/><rect x="23" y="25" width="22" height="22" rx="4" fill="var(--danger)"/><path d="M28 30l12 12M40 30L28 42" fill="none" stroke="var(--paper)" stroke-width="3.6" stroke-linecap="round"/></svg>`
 
 const arrow = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M3 8h9M8.5 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`
 
