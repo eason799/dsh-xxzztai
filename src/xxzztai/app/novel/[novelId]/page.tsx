@@ -182,7 +182,7 @@ export default function NovelOverviewPage() {
             <p className="mt-2 max-w-3xl text-[12.5px] leading-6 text-ink-2 sm:line-clamp-3">
               {novel.synopsis || tr("还没有写简介。点右侧「编辑信息」补上一句话，让书架更有存在感。")}
             </p>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
+            <div className="mt-3 flex flex-wrap items-center gap-2.5">
               <Button
                 variant="secondary"
                 size="sm"
@@ -194,6 +194,7 @@ export default function NovelOverviewPage() {
               >
                 {tr("编辑信息")}
               </Button>
+              <span className="h-4 w-px bg-line" aria-hidden />
               <Button
                 variant="ghost"
                 size="sm"

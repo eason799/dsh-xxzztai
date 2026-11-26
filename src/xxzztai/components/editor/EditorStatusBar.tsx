@@ -68,10 +68,10 @@ export function EditorStatusBar({
   const goalText = goal <= 0
     ? ""
     : remaining === 0
-      ? tr("目标 {goal} 字 · 已完成", { goal: formatWords(goal) })
+      ? tr("章纲目标 {goal} 字 · 已完成", { goal: formatWords(goal) })
       : remaining > 0
-        ? tr("目标 {goal} 字 · 还差 {left} 字", { goal: formatWords(goal), left: formatWords(remaining) })
-        : tr("目标 {goal} 字 · 已超 {over} 字", { goal: formatWords(goal), over: formatWords(-remaining) });
+        ? tr("章纲目标 {goal} 字 · 还差 {left} 字", { goal: formatWords(goal), left: formatWords(remaining) })
+        : tr("章纲目标 {goal} 字 · 已超 {over} 字", { goal: formatWords(goal), over: formatWords(-remaining) });
 
   return (
     <footer

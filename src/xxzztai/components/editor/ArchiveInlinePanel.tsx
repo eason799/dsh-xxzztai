@@ -46,6 +46,10 @@ const DOT_TEXT: Record<ArchiveDot, string> = {
   none: "还没有档案",
 };
 
+function openConflictCount(archive: StoryArchive): number {
+  return archive.conflicts.filter((item) => (item.resolution ?? "pending") === "pending").length;
+}
+
 function hasOpenConflict(archive: StoryArchive): boolean {
   return archive.conflicts.some((item) => (item.resolution ?? "pending") === "pending");
 }
@@ -420,7 +424,7 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
           )}
         >
           {tr(ARCHIVE_STATUS_LABEL[selectedArchive.status] ?? "最新")}
-          {hasOpenConflict(selectedArchive) ? ` · ${tr("冲突 {n}", { n: selectedArchive.conflicts.length, count: selectedArchive.conflicts.length })}` : ""}
+          {hasOpenConflict(selectedArchive) ? ` · ${tr("冲突 {n}", { n: openConflictCount(selectedArchive), count: openConflictCount(selectedArchive) })}` : ""}
         </span>
       ) : (
         <span className="shrink-0 text-ink-4">{tr("未建档")}</span>
@@ -665,7 +669,7 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
                           >
                             {stripChapterNumber(chapter.title)}
                           </span>
-                          {archive && archive.conflicts.length > 0 ? (
+                          {archive && hasOpenConflict(archive) ? (
                             <AlertTriangle className="size-3 shrink-0 text-danger" aria-hidden />
                           ) : null}
                           {!hasContent ? <span className="shrink-0 text-[10.5px] text-ink-4">{tr("空")}</span> : null}

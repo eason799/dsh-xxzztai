@@ -345,9 +345,9 @@ export const editor: Record<string, TranslateValue> = {
   "阅读 {n} 分钟": "{n} min read",
   "高亮": "Highlight",
   "目标字数来自本章章纲": "Target comes from this chapter's outline",
-  "目标 {goal} 字 · 已完成": "Goal {goal} · reached",
-  "目标 {goal} 字 · 还差 {left} 字": "Goal {goal} · {left} to go",
-  "目标 {goal} 字 · 已超 {over} 字": "Goal {goal} · {over} over",
+  "章纲目标 {goal} 字 · 已完成": "Outline goal {goal} · reached",
+  "章纲目标 {goal} 字 · 还差 {left} 字": "Outline goal {goal} · {left} to go",
+  "章纲目标 {goal} 字 · 已超 {over} 字": "Outline goal {goal} · {over} over",
 
   // Labels rendered from module-level constants (chapter status, importance,
   // archive status, archive dots, toolbar buttons, palette tabs and results).
