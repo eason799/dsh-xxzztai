@@ -1,6 +1,6 @@
 {
   "name": "dsh-xxzztai",
-  "version": "0.2.1",
+  "version": "0.6.0",
   "description": "A long-form fiction writing desk for DeepSeek Harness: manuscript, outline, story notes, and reviewable AI revisions. 在 DeepSeek Harness 里写长篇小说。",
   "type": "module",
   "main": "./dist/host.js",
@@ -15,7 +15,7 @@
   "icon": "./icon.svg",
   "author": {
     "name": "xxzztai",
-    "url": "https://github.com/xxzztai"
+    "url": "https://github.com/eason799"
   },
   "license": "PolyForm-Noncommercial-1.0.0",
   "repository": {

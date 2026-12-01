@@ -186,9 +186,10 @@ export function AppShell({
               <span className="min-w-0 truncate font-serif text-[15px] font-semibold text-ink">{novel?.title ?? tr("加载中…")}</span>
               {novel?.genre ? <span className="hidden shrink-0 rounded-full border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-3 sm:inline">{tr(novel.genre)}</span> : null}
               <div className="ml-auto flex items-center gap-2">
+                {/* 顶栏只做「随时可跳」，强调色留给正文里的「继续写作」卡：一屏一个主按钮 */}
                 <Link
                   href={`/editor/${novelId}`}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-2.5 text-[12px] font-medium text-accent-ink transition-colors hover:bg-accent-hover"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-accent/40 px-2.5 text-[12px] font-medium text-accent transition-colors hover:bg-accent-soft"
                 >
                   <LinkPendingIcon className="size-3.5">
                     <PenLine className="size-3.5" />

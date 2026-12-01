@@ -64,10 +64,10 @@ function mock(c) {
     )
     .join("")
   return `<div class="deskmock" data-mini data-state="pending" data-msg-kept="${esc(p.kept)}" data-msg-reverted="${esc(p.reverted)}" data-msg-pending="${esc(p.pending)}" role="group" aria-label="${esc(p.region)}">
-  <div class="m-top"><span class="m-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="m-crumb" lang="zh-Hans">${sampleBook.title} · 第一卷 · 退潮 · 第一章 空信</span><span class="m-saved">${p.saved}</span></div>
+  <div class="m-top"><span class="m-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="m-crumb" lang="zh-Hans">${sampleBook.title} · ${sampleBook.volumes[0].name} · ${sampleBook.volumes[0].chapters[0]}</span><span class="m-saved">${p.saved}</span></div>
   <div class="m-body">
     <div class="m-side"><div class="m-tabs">${p.tabs.map((t, i) => `<span class="${i === 0 ? "is-on" : ""}">${t}</span>`).join("")}</div><ul class="m-tree" lang="zh-Hans">${tree}</ul></div>
-    <div class="m-page" lang="zh-Hans"><h3>第一章 空信</h3><p class="m-meta">319 ${esc(p.words)}</p><p class="m-prose">${segs(demoParas[0])}</p><p class="m-prose m-faint">周晚把油布账本摊在石阶上，数了数刚冒出来的信。三封。</p></div>
+    <div class="m-page" lang="zh-Hans"><h3>${sampleBook.volumes[0].chapters[0]}</h3><p class="m-meta">2405 ${esc(p.words)}</p><p class="m-prose">${segs(demoParas[0])}</p><p class="m-prose m-faint">沈砚站在船尾，看着那座离开十年的城从雾里浮出来。</p></div>
     <div class="m-ai"><p class="m-ai-title">${p.assistant}</p><p class="m-bubble">${p.request}</p>
       <div class="m-card"><p class="m-card-title" data-mini-status role="status">${p.pending}</p>
         <div class="m-card-actions js-only"><button type="button" data-mini-act="keep">${p.keep}</button><button type="button" data-mini-act="revert">${p.revert}</button></div></div></div>
@@ -133,7 +133,7 @@ export function renderPage(lang, ctx) {
     license: links.license,
     downloadUrl: links.npm,
     codeRepository: links.repo,
-    author: { "@type": "Person", name: "xxzztai", url: "https://github.com/xxzztai" },
+    author: { "@type": "Person", name: "xxzztai", url: "https://github.com/eason799" },
   }
   const hasZhFlip = lang === "zh"
   const boot = `(function(){var d=document.documentElement;d.classList.remove("no-js");d.classList.add("js");try{var t=localStorage.getItem("xxzztai-site-theme");if(t==="dark"||t==="light")d.dataset.theme=t;${hasZhFlip ? 'if(localStorage.getItem("xxzztai-site-lang")==="en"&&!/[?&]stay/.test(location.search))location.replace("en/"+location.hash)' : ""}}catch(e){}})()`

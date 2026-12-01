@@ -26,6 +26,7 @@ interface EditForm {
   coverKey: string;
   wordGoal: string;
   styleGuide: string;
+  illustrationStyle: string;
 }
 
 const EMPTY_FORM: EditForm = {
@@ -36,6 +37,7 @@ const EMPTY_FORM: EditForm = {
   coverKey: "ink",
   wordGoal: "1000000",
   styleGuide: "",
+  illustrationStyle: "",
 };
 
 function formFromNovel(novel: Novel | undefined): EditForm {
@@ -48,6 +50,7 @@ function formFromNovel(novel: Novel | undefined): EditForm {
     coverKey: novel.coverKey || "ink",
     wordGoal: String(novel.wordGoal),
     styleGuide: novel.styleGuide ?? "",
+    illustrationStyle: novel.illustrationStyle ?? "",
   };
 }
 
@@ -116,6 +119,7 @@ export function EditNovelDialog({ open, novel, focusField = "title", onClose, on
         coverKey: form.coverKey,
         wordGoal,
         styleGuide: form.styleGuide,
+        illustrationStyle: form.illustrationStyle.trim(),
       });
       notifyDataChanged("novels");
       onSaved(updated);
@@ -158,7 +162,7 @@ export function EditNovelDialog({ open, novel, focusField = "title", onClose, on
           maxLength={80}
           value={form.title}
           onChange={(event) => update("title", event.target.value)}
-          placeholder={tr("例如：潮信")}
+          placeholder={tr("例如：雾港无灯")}
           error={fieldErrors.title}
         />
         <div className="grid gap-3.5 sm:grid-cols-2">
@@ -217,6 +221,15 @@ export function EditNovelDialog({ open, novel, focusField = "title", onClose, on
             placeholder={tr("留空则不注入风格约定")}
           />
         </div>
+        <Textarea
+          label={tr("本书插画画风")}
+          rows={3}
+          maxLength={2000}
+          value={form.illustrationStyle}
+          onChange={(event) => update("illustrationStyle", event.target.value)}
+          placeholder={tr("例如：冷寂克系废土，低饱和，广角远景，锈蚀金属质感")}
+          hint={tr("留空沿用设置 → 图像生成里的默认画风；填了就只用于这本书的配图。")}
+        />
         {error ? <p role="alert" className="text-[12px] text-danger">{error}</p> : null}
       </form>
     </Dialog>

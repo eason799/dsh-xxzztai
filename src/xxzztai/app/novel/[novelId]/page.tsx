@@ -3,9 +3,9 @@
 import * as React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Archive, Download, Pencil, Target } from "lucide-react";
+import { ArrowLeft, Archive, Download, Package, Pencil, Target } from "lucide-react";
 import AppShell from "@/components/layout/AppShell";
-import { Badge, Button, Card, Progress, Skeleton } from "@/components/ui/kit";
+import { Badge, Button, Card, Progress, Skeleton, useToast } from "@/components/ui/kit";
 import { useApi, useDataChanged } from "@/lib/client/api";
 import {
   NOVEL_STATUS_LABEL,
@@ -22,7 +22,7 @@ import { EditNovelDialog } from "@/components/library/EditNovelDialog";
 import { StyleProfileCard } from "@/components/library/StyleProfileCard";
 import { TimelineCard } from "@/components/timeline/TimelinePanel";
 import { editorHref } from "@/components/library/types";
-import { downloadNovelExport } from "@/components/library/utils";
+import { saveNovelExport } from "@/components/library/utils";
 import {
   ContinueWritingCard,
   OverviewStats,
@@ -46,6 +46,7 @@ export default function NovelOverviewPage() {
   const params = useParams<{ novelId: string }>();
   const novelId = params?.novelId ?? "";
   const tr = useT();
+  const { toast } = useToast();
 
   const novelApi = useApi<Novel>(novelId ? `/api/novels/${novelId}` : null);
   const treeApi = useApi<NovelTreeResponse>(novelId ? `/api/novels/${novelId}/tree?view=summary` : null);
@@ -55,6 +56,8 @@ export default function NovelOverviewPage() {
   const statsApi = useApi<DashboardStats>("/api/stats");
   const [editOpen, setEditOpen] = React.useState(false);
   const [focusWordGoal, setFocusWordGoal] = React.useState(false);
+  const [exporting, setExporting] = React.useState(false);
+  const [exportingZip, setExportingZip] = React.useState(false);
 
   useDataChanged(
     () => {
@@ -145,6 +148,47 @@ export default function NovelOverviewPage() {
   const wordGoal = novel.wordGoal > 0 ? novel.wordGoal : 0;
   const goalPercent = wordGoal > 0 ? Math.min(100, Math.round((totalWords / wordGoal) * 100)) : 0;
 
+  /** 导出整书：成功与失败都要说话，静默失败等于没有导出入口 */
+  const exportBook = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const { filename } = await saveNovelExport(novel.id, { format: "md", scope: "book", title: novel.title });
+      toast({ title: tr("已导出《{title}》", { title: novel.title }), description: filename, tone: "success" });
+    } catch (cause) {
+      toast({
+        title: tr("导出失败"),
+        description: cause instanceof Error ? cause.message : tr("请稍后再试。"),
+        tone: "error",
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  /** 导出整书 + 插图：zip 里是 Markdown 与 images/，换机器打开图片仍在 */
+  const exportBookZip = async () => {
+    if (exportingZip) return;
+    setExportingZip(true);
+    try {
+      const { filename } = await saveNovelExport(novel.id, {
+        format: "md",
+        scope: "book",
+        title: novel.title,
+        pack: "zip",
+      });
+      toast({ title: tr("已导出《{title}》", { title: novel.title }), description: filename, tone: "success" });
+    } catch (cause) {
+      toast({
+        title: tr("导出失败"),
+        description: cause instanceof Error ? cause.message : tr("请稍后再试。"),
+        tone: "error",
+      });
+    } finally {
+      setExportingZip(false);
+    }
+  };
+
   return (
     <AppShell novelId={novelId} active="overview">
       <div className="mx-auto w-full max-w-6xl space-y-4 px-4 py-6 md:px-8">
@@ -199,17 +243,20 @@ export default function NovelOverviewPage() {
                 variant="ghost"
                 size="sm"
                 icon={<Download className="size-3.5" />}
-                onClick={() => downloadNovelExport(novel.id, { format: "md", scope: "book" })}
+                loading={exporting}
+                onClick={() => void exportBook()}
               >
                 {tr("导出全书")}
               </Button>
-              <Link
-                href={editorHref(novel.id, lastChapter?.chapter.id)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-accent/40 bg-accent-soft px-3 text-[12.5px] font-medium text-accent transition-colors hover:bg-accent-soft/70"
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<Package className="size-3.5" />}
+                loading={exportingZip}
+                onClick={() => void exportBookZip()}
               >
-                <Pencil className="size-3.5" aria-hidden />
-                {tr("打开编辑器")}
-              </Link>
+                {tr("导出含插图 ZIP")}
+              </Button>
             </div>
           </div>
         </section>

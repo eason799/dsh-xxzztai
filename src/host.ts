@@ -6,6 +6,8 @@ import path from "node:path"
 import { setHarnessBridge, type HarnessAccountBalance, type HarnessBridge, type HarnessModel, type HarnessRouteOption, type HarnessStreamInput } from "./xxzztai/lib/ai/harness-bridge"
 import { handleHttp, type NodeRequest, type NodeResponse } from "./http"
 import { setPluginDbPath } from "./xxzztai/lib/db"
+import { resetInterruptedArchiveJobs } from "./xxzztai/lib/archive-jobs"
+import { requestArchiveDrain } from "./xxzztai/lib/ai/archive-queue"
 
 export const name = "dsh-xxzztai"
 const PREFIX = "/xxzztai"
@@ -415,6 +417,19 @@ export function apply(ctx: { effect?: (fn: () => void, label?: string) => void; 
   const resolved = config ?? {}
   prepareDatabase(resolved)
   setHarnessBridge(createBridge(ctx, resolved))
+  // 上一轮死在 running 的抽取退回 pending；等宿主把 llm 注入好再开跑。
+  try {
+    resetInterruptedArchiveJobs()
+  } catch (error) {
+    console.warn("[xxzztai] archive queue reset failed:", error)
+  }
+  setTimeout(() => {
+    try {
+      requestArchiveDrain()
+    } catch (error) {
+      console.warn("[xxzztai] archive queue drain failed:", error)
+    }
+  }, 1200)
   if (typeof ctx.inject === "function") {
     ctx.inject(["llm"], (scoped) => {
       setHarnessBridge(createBridge({

@@ -6,6 +6,7 @@ import {
   invalidCognition,
   invalidDebts,
   invalidMemories,
+  invalidSpeechProfile,
   isObject,
   pickEnum,
   pickFields,
@@ -31,6 +32,7 @@ const CHARACTER_FIELDS: FieldSpec = {
   secrets: "str",
   arc: "str",
   speechStyle: "str",
+  speechProfile: "json",
   relations: "json",
   currentState: "str",
   selfNarrative: "str",
@@ -72,6 +74,9 @@ export const POST = handle(async (request) => {
   const role = pickEnum(body, "role", CHARACTER_ROLES, "角色定位");
   if (role) input.role = role;
   if (input.relations !== undefined && invalidRelations(input.relations)) return bad("relations 格式不正确");
+  if (input.speechProfile !== undefined && invalidSpeechProfile(input.speechProfile)) {
+    return bad("语言基因格式不正确：口头禅与禁说词必须是字符串数组");
+  }
   if (input.cognition !== undefined && invalidCognition(input.cognition)) return bad("认知条目格式不正确：每条需要主题、内容与确信度（known/suspected/assumed）");
   if (input.memories !== undefined && invalidMemories(input.memories)) return bad("记忆条目格式不正确：每条需要内容、层级（fact/emotion/relation）与权重（1-5）");
   if (input.debts !== undefined && invalidDebts(input.debts)) return bad("关系债格式不正确：每条需要对象、类别、内容、权重（1-5）与状态（open/settled/broken）");

@@ -87,7 +87,7 @@ function ideaPlaceholder(mode: AiAssistMode | null, hasDraft: boolean, tr: Trans
     case "write":
       return hasDraft
         ? tr("还想怎么完善？例如：补上代价和例外。留空就按已有内容来写。")
-        : tr("先写你已经想到的。例如：渡口只在退潮时开启，进去的人要留下一段记忆。");
+        : tr("先写你已经想到的。例如：灯塔只在雾季点灯，进去的人要留下一句话。");
     case "continue":
       return hasDraft
         ? tr("接着往哪写？例如：补一条没人知道的例外。可留空。")

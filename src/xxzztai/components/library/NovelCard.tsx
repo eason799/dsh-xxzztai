@@ -3,14 +3,14 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BookOpen, Download, Ellipsis, Pencil, PenLine, Trash } from "lucide-react";
+import { BookOpen, Download, Ellipsis, Package, Pencil, PenLine, Trash } from "lucide-react";
 import { InkstoneMark } from "@/components/brand/InkstoneMark";
-import { Dropdown, IconButton } from "@/components/ui/kit";
+import { Dropdown, IconButton, useToast } from "@/components/ui/kit";
 import { resolveCoverStyle } from "@/lib/cover";
 import { NOVEL_STATUS_LABEL } from "@/lib/types";
 import { formatRelativeTime, formatWords } from "@/lib/ui/cn";
 import { useT } from "@/lib/i18n";
-import { downloadNovelExport } from "./utils";
+import { saveNovelExport } from "./utils";
 import { editorHref, type NovelListItem } from "./types";
 
 export interface NovelCardProps {
@@ -23,7 +23,33 @@ export interface NovelCardProps {
 export function NovelCard({ novel, onDelete, onEdit }: NovelCardProps) {
   const router = useRouter();
   const tr = useT();
+  const { toast } = useToast();
   const cover = resolveCoverStyle(novel.coverKey);
+  /** 导出结果必须回到界面：旧实现点了没反应，作者分不清是没导出还是没权限 */
+  const exportBook = async () => {
+    try {
+      const { filename } = await saveNovelExport(novel.id, { title: novel.title });
+      toast({ title: tr("已导出《{title}》", { title: novel.title }), description: filename, tone: "success" });
+    } catch (cause) {
+      toast({
+        title: tr("导出失败"),
+        description: cause instanceof Error ? cause.message : tr("请稍后再试。"),
+        tone: "error",
+      });
+    }
+  };
+  const exportBookZip = async () => {
+    try {
+      const { filename } = await saveNovelExport(novel.id, { title: novel.title, pack: "zip" });
+      toast({ title: tr("已导出《{title}》", { title: novel.title }), description: filename, tone: "success" });
+    } catch (cause) {
+      toast({
+        title: tr("导出失败"),
+        description: cause instanceof Error ? cause.message : tr("请稍后再试。"),
+        tone: "error",
+      });
+    }
+  };
   const meta = (
     <>
       {tr("{volumes} 卷 · {chapters} 章", { volumes: novel.volumeCount ?? 0, chapters: novel.chapterCount ?? 0 })}
@@ -97,7 +123,12 @@ export function NovelCard({ novel, onDelete, onEdit }: NovelCardProps) {
             {
               label: tr("导出 Markdown"),
               icon: <Download className="size-3.5" />,
-              onSelect: () => downloadNovelExport(novel.id),
+              onSelect: () => void exportBook(),
+            },
+            {
+              label: tr("导出含插图 ZIP"),
+              icon: <Package className="size-3.5" />,
+              onSelect: () => void exportBookZip(),
             },
             { separator: true },
             {

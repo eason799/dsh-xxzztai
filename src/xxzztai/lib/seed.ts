@@ -3,27 +3,16 @@
  * 幂等：多次调用不会重复插入；内置提示词与代码不一致时会同步。
  */
 import { getHarnessBridge } from "./ai/harness-bridge";
+import { insertSelectedSnapshot, readSnapshot } from "./db/backup";
 import { get, tx } from "./db";
-import {
-  BUILTIN_PRESETS,
-  DEMO_AUTHOR,
-  DEMO_AXIOMS,
-  DEMO_BLUEPRINTS,
-  DEMO_CHARACTERS,
-  DEMO_CHAPTERS,
-  DEMO_FORESHADOWS,
-  DEMO_NOVEL,
-  DEMO_NOVEL_OUTLINE,
-  DEMO_VOLUMES,
-  DEMO_VOLUME_OUTLINES,
-  DEMO_LOCATIONS,
-  DEMO_WORLD,
-  demoArchiveContent,
-  getProviderPreset,
-} from "./defaults";
+import { BUILTIN_PRESETS, DEMO_AUTHOR, getProviderPreset } from "./defaults";
+import demoSnapshot from "./demo/fog-harbor.backup.json";
 import * as repo from "./repo";
-import type { AppSettings, Novel, ProviderConfig, Volume } from "./types";
+import type { AppSettings, Novel, ProviderConfig } from "./types";
 import { DEFAULT_APP_SETTINGS } from "./types";
+
+/** 数据包里《雾港无灯》的原始 ID；导入时会重映射为新的本地 ID。 */
+const DEMO_BOOK_ID = "nov_e3253c14f371489b877c";
 
 let ready = false;
 let initializing: Promise<void> | undefined;
@@ -181,84 +170,25 @@ export async function ensureHarnessProvider(): Promise<ProviderConfig | undefine
   return provider;
 }
 
-/** 写入示例作品《潮信》：卷/章/大纲/角色/设定/伏笔/档案/对话 */
+/**
+ * 写入内置示例作品《雾港无灯》。
+ * 整本书以备份快照形式内置：57 章正文、4 卷、章纲、故事档案、角色、设定、
+ * 伏笔、公理与既有会话一并导入。ID 由备份层重映射，不会和库里已有作品冲突。
+ */
 export function seedDemo(): Novel {
-  const novel = repo.createNovel(DEMO_NOVEL);
-  const volumes: Volume[] = DEMO_VOLUMES.map((v) => {
-    const volume = repo.createVolume(novel.id, { title: v.title, summary: v.summary });
-    return volume;
-  });
-
-  const chapters = DEMO_CHAPTERS.map((ch, i) => {
-    const volume = volumes[ch.volumeIndex] ?? volumes[0];
-    const chapter = repo.createChapter(novel.id, {
-      title: ch.title,
-      volumeId: volume?.id ?? null,
-      content: ch.content,
-    });
-    if (ch.summary || ch.status !== "draft") {
-      repo.updateChapter(chapter.id, { summary: ch.summary, status: ch.status });
-    }
-    return chapter;
-  });
-
-  repo.saveNovelOutline(novel.id, DEMO_NOVEL_OUTLINE);
-  volumes.forEach((v, i) => {
-    const plan = DEMO_VOLUME_OUTLINES[i];
-    if (plan) repo.saveVolumeOutline(v.id, plan);
-  });
-
-  DEMO_BLUEPRINTS.forEach((bp, i) => {
-    const chapter = chapters[i];
-    if (chapter) repo.saveBlueprint(chapter.id, bp);
-  });
-
-  const characterIdByName = new Map<string, string>();
-  for (const def of DEMO_CHARACTERS) {
-    const created = repo.createCharacter(novel.id, { ...def });
-    characterIdByName.set(def.name, created.id);
-  }
-  // 把 relations 里的姓名替换成真实 ID
-  for (const def of DEMO_CHARACTERS) {
-    const id = characterIdByName.get(def.name);
-    if (!id) continue;
-    const relations = (def.relations ?? []).map((r) => ({ ...r, targetId: characterIdByName.get(r.targetId) ?? r.targetId }));
-    repo.updateCharacter(id, { relations });
-  }
-
-  for (const def of DEMO_WORLD) repo.createWorld(novel.id, { ...def });
-  for (const def of DEMO_LOCATIONS) repo.createLocation(novel.id, { ...def });
-  for (const def of DEMO_FORESHADOWS) repo.createForeshadow(novel.id, { ...def });
-  for (const def of DEMO_AXIOMS) repo.createAxiom(novel.id, { ...def });
-
-  const archives = demoArchiveContent();
-  archives.forEach((def, i) => {
-    const chapter = chapters[i];
-    if (!chapter) return;
-    repo.upsertArchive({ ...def, novelId: novel.id, chapterId: chapter.id });
-  });
-
-  const session = repo.createChatSession(novel.id, { agentId: "supervisor", chapterId: chapters[0]?.id ?? null, title: "开篇怎么抓人" });
-  repo.addMessage(session.id, {
-    role: "user",
-    content: "我写了一章，但感觉开头有点慢，总觉得抓不住人。你帮我看看问题在哪？",
-  });
-  repo.addMessage(session.id, {
-    role: "assistant",
-    content:
-      "我看了《第一章 空信》。问题不是慢，是**前两段还在点信，第三封才让记账人自己被卷进去**。\n\n三点建议：\n\n1. **先看见自己的名字。** 现在第三封信出现得够早，但周晚马上翻过去去登记别的。让他的手指在自己的名字上停一下，读者才知道这封信不一样。\n2. **规矩用动作写。** 「别拆」已经很好，可以再补一个他平时会做、今天没做的动作，比如把信角对齐。\n3. **纸船不要解释。** 章末停在「自取」两个字就够了，不要补谁放的。\n\n要不要我按这个思路给你两版开头？一版更冷，一版让小满更早入画。",
-    model: "离线演示模式 · 主编",
-  });
-
+  const snapshot = readSnapshot(demoSnapshot, false);
+  const { novelIds } = insertSelectedSnapshot(snapshot, [DEMO_BOOK_ID]);
+  const novel = novelIds.map((id) => repo.getNovel(id)).find((value): value is Novel => Boolean(value));
+  if (!novel) throw new Error("示例作品导入失败");
   return novel;
 }
 
 /** 供 `pnpm db:seed` 使用 */
 export function resetDemo(): { ok: true; novelId: string } {
   return tx(() => {
-    // 只按作者标记删示例书。早前这里还按书名删（《长夜行》《潮信》），
-    // 而这两个都是常见网文书名：作者自己写的同名作品会被连同全部章节正文一起级联删掉，
-    // 无法恢复。示例书一律带 DEMO_AUTHOR 标记，按标记删就够。
+    // 只按作者标记删示例书。早前这里还按书名删常见网文书名，
+    // 作者自己写的同名作品会被连同全部章节正文一起级联删掉，无法恢复。
+    // 示例书一律带 DEMO_AUTHOR 标记，按标记删就够。
     for (const nv of repo.listNovels()) {
       if (nv.author === DEMO_AUTHOR) repo.deleteNovel(nv.id);
     }

@@ -29,6 +29,8 @@ interface LeftPanelProps {
   onTabChange: (tab: EditorLeftTab) => void;
   actions: TreeActions;
   onSelectChapter: (chapterId: string) => Promise<boolean>;
+  /** 每章待审的正文改动处数；只在目录章行上打点，不影响章节名 */
+  pendingCounts?: Record<string, number>;
 }
 
 /** 编辑器左栏：目录 / 章纲 / 设定 / 档案 四个标签页 */
@@ -42,6 +44,7 @@ export const LeftPanel = React.memo(function LeftPanel({
   onTabChange,
   actions,
   onSelectChapter,
+  pendingCounts,
 }: LeftPanelProps) {
   const tr = useT();
 
@@ -99,6 +102,7 @@ export const LeftPanel = React.memo(function LeftPanel({
               currentVolumeId={currentVolumeId}
               actions={actions}
               onSelectChapter={onSelectChapter}
+              pendingCounts={pendingCounts}
             />
           </div>
         ) : null}
@@ -113,7 +117,7 @@ export const LeftPanel = React.memo(function LeftPanel({
         ) : null}
         {visited.has("codex") ? (
           <div className={tab === "codex" ? "h-full min-h-0" : "hidden"}>
-            <CodexPanel novelId={novelId} />
+            <CodexPanel novelId={novelId} chapterId={currentChapterId} />
           </div>
         ) : null}
         {visited.has("archives") ? (

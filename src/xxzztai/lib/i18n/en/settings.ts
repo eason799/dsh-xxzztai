@@ -92,7 +92,6 @@ export const settings: Record<string, TranslateValue> = {
   "主题与写作行为偏好都在这里；正文字体、字号与页面留白在「编辑器」里调整。所有改动即时生效并自动保存。": "Theme and writing behavior live here; body font, size, and page margins are under “Editor”. Changes apply instantly and save automatically.",
   "主题已切换": "Theme changed",
   "跟随系统外观": "Following system appearance",
-  "夜航": "Night",
   "宣纸": "Paper",
   "宣纸是暖白纸感，夜航是低亮度深色；跟随系统会随操作系统切换。": "Paper is warm white; Night is a dim dark theme; Follow system switches with your OS.",
   "写作行为": "Writing behavior",
@@ -181,7 +180,6 @@ export const settings: Record<string, TranslateValue> = {
   "AI 与上下文": "AI & context",
   "设置 AI 默认可读取的资料和每次调用的上限。": "Choose what the AI may read by default and the limit for each call.",
   "上下文预算": "Context budget",
-  "由模型决定": "Decided by the model",
   "自定义上限（tokens）": "Custom limit (tokens)",
   "应用": "Apply",
   "请输入 1 到 2,000,000 之间的整数。": "Enter a whole number between 1 and 2,000,000.",
@@ -194,7 +192,6 @@ export const settings: Record<string, TranslateValue> = {
   "当前卷的弧线与关键事件": "The current volume's arc and key events",
   "本章蓝图": "Chapter blueprint",
   "本章目标、冲突、场景节拍": "Goals, conflicts, and beats for this chapter",
-  "故事档案": "Story archive",
   "角色状态、设定变化、数值总账": "Character states, canon changes, and ledgers",
   "角色卡": "Character cards",
   "相关角色的档案与关系": "Profiles and relationships of relevant characters",
@@ -202,7 +199,6 @@ export const settings: Record<string, TranslateValue> = {
   "地点卡、体系、势力等硬设定": "Places, systems, factions, and other hard canon",
   "伏笔账本": "Foreshadowing ledger",
   "未回收的伏笔与提示": "Open threads and planted hints",
-  "文风指南": "Style guide",
   "作品的语气、视角、禁忌词": "The book's tone, point of view, and forbidden words",
   "当前选中文本": "Selected text",
   "在编辑器里选中一段再让 AI 处理": "Select a passage in the editor and hand it to the AI",
@@ -266,6 +262,7 @@ export const settings: Record<string, TranslateValue> = {
   "打开所在文件夹": "Open containing folder",
   "复制路径": "Copy path",
   "导出全部作品（Markdown）": "Export all books (Markdown)",
+  "导出全部作品（含插图 ZIP）": "Export all books (ZIP with illustrations)",
   "导出作品": "Export books",
   "{count} 部作品": {
     one: "{count} book",
@@ -294,12 +291,12 @@ export const settings: Record<string, TranslateValue> = {
   "正在导入…": "Importing…",
   "确认导入": "Import",
   "危险区": "Danger zone",
-  "重新生成示例作品《潮信》：会新增一部演示用的作品与章节，不会删除你已有的内容。": "Regenerate the sample book “Tidewrack”: adds a demo book and chapters without deleting anything you have.",
+  "重新生成示例作品《雾港无灯》：会新增一部演示用的作品与章节，不会删除你已有的内容。": "Regenerate the sample book “雾港无灯”: adds a demo book and chapters without deleting anything you have.",
   "重新生成示例作品": "Regenerate sample book",
-  "会创建一部新的示例作品《潮信》，不影响现有作品。": "Creates a new sample book, “Tidewrack”, without touching your existing books.",
+  "会创建一部新的示例作品《雾港无灯》，不影响现有作品。": "Creates a new sample book, “雾港无灯”, without touching your existing books.",
   "生成示例": "Create sample",
   "示例作品已生成": "Sample book ready",
-  "《潮信》可以直接打开试写。": "“Tidewrack” is ready to open and write in.",
+  "《雾港无灯》可以直接打开试写。": "“雾港无灯” is ready to open and write in.",
   "生成失败": "Couldn't create it",
   "由《{name}》导入": "Imported from “{name}”",
   "解析失败（{status}）": "Couldn't parse the file ({status})",
@@ -422,7 +419,6 @@ export const settings: Record<string, TranslateValue> = {
   "也可在启动环境设置": "You can also set",
   "。": ".",
   "删除模型 {id}": "Delete model {id}",
-  "余额查询失败": "Couldn't fetch balance",
 
   // 模型服务弹窗
   "编辑模型服务": "Edit model service",
@@ -460,7 +456,6 @@ export const settings: Record<string, TranslateValue> = {
     one: "{count} model",
     other: "{count} models",
   },
-  "拉取模型列表": "Fetch models",
   "还没有模型。点「拉取模型列表」从服务商获取，或在下方手动添加模型 id。": "No models yet. Click “Fetch models” to pull them from the provider, or add model ids manually below.",
   "支持思考": "Reasoning",
   "无思考": "No reasoning",
@@ -501,7 +496,6 @@ export const settings: Record<string, TranslateValue> = {
   "添加": "Add",
   "名称": "Name",
   "删除": "Delete",
-  "删除失败": "Couldn't delete it",
   "编辑": "Edit",
   "未设置": "Not set",
   "未选择": "None selected",
@@ -510,7 +504,6 @@ export const settings: Record<string, TranslateValue> = {
   "API Key": "API key",
   "读取中…": "Loading…",
   "请稍后再试": "Please try again later.",
-  "复制失败": "Couldn't copy",
   "测试连通性": "Test connection",
   "连接正常": "Connected",
   "连接失败": "Connection failed",
@@ -524,7 +517,6 @@ export const settings: Record<string, TranslateValue> = {
   // 余额查询与官方单价。
   "请先填写 API Key": "Add an API key first",
   "余额查询鉴权失败，请检查 API Key": "Balance lookup could not be authenticated. Check the API key.",
-  "余额查询失败，请稍后重试": "Balance lookup failed. Try again shortly.",
   "此服务暂未接入官方余额查询": "This provider has no official balance lookup yet.",
   "没有读到已登录的 DeepSeek 账号：请先在 DSH 里登录 DeepSeek 账号，或给这个服务填官方 API Key":
     "No signed-in DeepSeek account was found. Sign in to DeepSeek in DSH first, or give this provider an official API key.",
@@ -557,4 +549,70 @@ export const settings: Record<string, TranslateValue> = {
   "均衡：最多 3 个角色各自提议后聚合，面板默认并排对比候选。":
     "Balanced: up to 3 characters propose, then results are merged. The panel compares candidates side by side by default.",
   "当前时间点之前最近的一份时间线设定": "The timeline snapshot in effect before the current chapter",
+  // 图像生成通道（正文按需配图）。
+  "设置加载中…": "Loading settings…",
+  "请先填入新的 API Key": "Enter a new API key first",
+  "图像 API Key 已保存": "Image API key saved",
+  "图像生成通道": "Image generation",
+  "只用于正文按需配图，和对话/正文模型分开。需兼容 OpenAI 的 POST /images/generations。":
+    "Used only for on-demand illustrations, separate from the chat/prose models. Requires an OpenAI-compatible POST /images/generations endpoint.",
+  "填到 /v1 为止，程序会自己拼 /images/generations":
+    "Stop at /v1 — the app appends /images/generations itself",
+  "默认 Agnes 免费 flash；换模型只改这里": "Defaults to Agnes free flash; change the model here",
+  "已保存：{masked}": "Saved: {masked}",
+  "粘贴你的图像 API Key": "Paste your image API key",
+  "留空不修改；输入完整新 Key 后点右侧保存": "Leave blank to keep it; enter a full new key, then click Save",
+  "保存 Key": "Save key",
+  "画幅比例": "Aspect ratio",
+  "方形": "Square",
+  "横幅": "Landscape",
+  "宽幅": "Wide",
+  "按这一档请求尺寸；服务不支持的尺寸会把原话报在面板里，不会悄悄换成方图。":
+    "This size is requested as-is; if the service rejects it you get its own message instead of a silent square fallback.",
+  "默认画风（新书继承）": "Default style (inherited by new books)",
+  "Base URL 需要 http(s) 地址": "Base URL must be an http(s) URL",
+  "例如：电影感叙事插画，冷灰蓝调，湿润材质，低饱和，胶片颗粒":
+    "e.g. cinematic narrative illustration, cool grey-blue, wet textures, low saturation, film grain",
+  "每次生成都会拼在提示词末尾；想给某一本书单独一套，在「编辑作品信息」里填「本书插画画风」。":
+    "Appended to every prompt; to give one book its own look, fill in the book's illustration style under Edit book details.",
+  "怎么用": "How to use",
+  "1. 在正文里选中一段（至少 12 个字），打开右栏「本章插图」。":
+    "1. Select a passage in the text (at least 12 characters) and open Chapter illustrations on the right.",
+  "2. 点「为选中段落生成」，等 10–30 秒出图；失败会显示服务原话。":
+    "2. Click Illustrate selected passage and wait 10–30 seconds; failures show the service's own message.",
+  "3. 插图是独立图层：不会插进正文，也不会自动批量生成。":
+    "3. Illustrations are a separate layer: never inserted into the text and never batch-generated automatically.",
+  "4. 想统一风格，先改上面的「默认画风」；某一本要单独一套，在「编辑作品信息」里填「本书插画画风」。":
+    "4. For a consistent look, change Default style above; to give one book its own look, fill in its illustration style under Edit book details.",
+  "配图：今日 {today} 张 · 累计 {total} 张（按张计费，费用还没接入这张账）":
+    "Illustrations: {today} today · {total} total (billed per image; cost is not counted in this ledger yet)",
+  "花费分布（按阶段）": "Spend by stage",
+  "其余 {count} 个阶段": { one: "{count} other stage", other: "{count} other stages" },
+  "{count} 次": { one: "{count} call", other: "{count} calls" },
+  "阶段按调用类型自动归类；配图按张计费，不在这张图里。":
+    "Stages are inferred from the call type; illustrations are billed per image and are not in this breakdown.",
+  "有 {count} 条用量没记上（写库失败），这张账可能偏少。":
+    "Usage for {count} call(s) could not be logged (database write failed); this ledger may be undercounting.",
+  "规划（大纲 / 章纲 / 起名）": "Planning (outline / chapter plan / titles)",
+  "起草（续写 / 扩写）": "Drafting (continue / expand)",
+  "打磨（润色 / 改写 / 去 AI 味）": "Polishing (polish / rewrite / de-AI)",
+  "审查（体检 / 一致性 / 节奏）": "Review (diagnosis / consistency / pacing)",
+  "记忆（摘要 / 章纲校准 / 快照）": "Memory (summary / plan sync / snapshot)",
+  "设定同步（卡 / 档案提取）": "Entity sync (cards / archive extraction)",
+  "配图": "Illustrations",
+  "对话": "Chat",
+  "其他": "Other",
+  "图像生成": "Image generation",
+  "配图 Base URL、模型与 Key": "Base URL, model and key for illustrations",
+  "生成后自动插入选中段落之后": "Insert after the selected passage automatically",
+  "默认关闭：生成成功只留在「本章插图」，看中了再点「插入正文」。打开后生成即写进正文，可在正文里 Ctrl+Z 撤回。":
+    "Off by default: a successful image stays in Chapter illustrations; click Insert into text when you like it. Turn this on to write the image into the text immediately (Ctrl+Z undoes it there).",
+  "3. 默认只留在「本章插图」；看中了点缩略图下面的「插入正文」，或打开上面的开关让它自动插。":
+    "3. By default images stay in Chapter illustrations; click Insert into text under a thumbnail, or turn the switch above on to insert automatically.",
+  "备份只含文字、资料与设置，不含插图文件。要连图一起带走，点下面的「连同插图导出 ZIP」：每部作品一本 Markdown，外加它全部插图。":
+    "Backups contain text, notes and settings only — no image files. To take images along, use Export with illustrations (ZIP) below: one Markdown per book plus all of its illustrations.",
+  "连同插图导出 ZIP": "Export with illustrations (ZIP)",
+  "已导出 {count} 部作品（含插图）": "Exported {count} book(s) with illustrations",
+  "插图不在数据库里：图片文件在数据库同目录的 illustrations/ 下，需整目录复制；JSON 备份只含文字，不含插图。":
+    "Illustrations live outside the database, in the illustrations/ folder next to it — copy the whole folder. JSON backups contain text only, not images.",
 }

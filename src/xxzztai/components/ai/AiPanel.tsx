@@ -283,8 +283,10 @@ export function AiPanel({
         customInstruction: applyStyleToInstruction(prev.customInstruction, next),
       }));
       toast({
-        title: next ? tr("文风：{style}", { style: tr(next) }) : tr("已清除文风"),
-        description: next ? tr("会随之后每次对话请求一起发送给模型。") : tr("之后的对话不再携带文风偏好。"),
+        title: next ? tr("文风：{style}", { style: tr(next) }) : tr("文风：跟随作品"),
+        description: next
+          ? tr("会随之后每次对话请求一起发送给模型。")
+          : tr("用作品信息里的文风基准，不再额外加文风指令。"),
         tone: "default",
       });
     },
@@ -1031,10 +1033,13 @@ export function AiPanel({
           novelId={novelId}
           chapterId={chapterId}
           placeholder={
-            activeAgentId === "setting"
-              ? tr("新建设定、修改角色或整理资料，生成后审阅改动…")
-              : tr("输入要求，/ 选技能，@ 引用资料…")
+            noProvider
+              ? tr("先配置模型，才能让 AI 动手写正文")
+              : activeAgentId === "setting"
+                ? tr("新建设定、修改角色或整理资料，生成后审阅改动…")
+                : tr("输入要求，/ 选技能，@ 引用资料…")
           }
+          disabled={noProvider}
           onOpenContext={openContextPreview}
           includeSelection={contextConfig.includeSelection}
           agentName={localizedAgentName(activeAgent)}

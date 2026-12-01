@@ -10,7 +10,7 @@ export const archives: Record<string, TranslateValue> = {
   "只补充了正文里新增的事实。": "Only new facts from the manuscript were added.",
   "档案已重新提取": "Archive re-extracted",
   "重新提取失败": "Couldn't re-extract the archive",
-  "提取档案时发生错误": "Something went wrong while extracting the archive",
+  "提取档案时发生错误": "Something went wrong while extracting archives",
   "本章档案已删除": "Chapter archive deleted",
   "删除档案失败": "Couldn't delete the archive",
   "已标记：保留档案记录": "Marked: keeping the archive record",
@@ -42,13 +42,14 @@ export const archives: Record<string, TranslateValue> = {
   "角色档案": "Character archive",
   "角色名 · 本章结束时的状态 · 本章发生的变化": "Character · state at chapter end · what changed",
   "本章没有角色状态记录。": "No character states recorded for this chapter.",
-  "未命名角色": "Unnamed character",
   "状态未记录": "State not recorded",
+  "不进提示词": "Not sent to the AI",
+  "占位（在场/被牵动）或抄自角色卡的全书终态，不会注入提示词。改写成这一章结束时的具体状态，后续章节才会用上它。":
+    "Placeholder wording (present / affected) or a copy of the card's book-ending state is never injected into the prompt. Rewrite it as this chapter's concrete end state and later chapters will use it.",
   "变化：{changes}": "Changes: {changes}",
   "设定档案": "Codex archive",
   "设定名 · 本章被推进或改变的部分": "Codex entry · what this chapter advanced or changed",
   "本章没有设定变动记录。": "No setting changes recorded for this chapter.",
-  "未命名设定": "Untitled setting",
   "人物总账": "Character ledger",
   "人情、债务、代价的收支与结余": "Favors, debts, and costs: what came in, went out, and remains",
   "本章没有账目变化。": "No ledger changes for this chapter.",
@@ -92,7 +93,6 @@ export const archives: Record<string, TranslateValue> = {
     "Re-extracting keeps your edits. If you changed a fact, update the manuscript too so both stay in sync.",
   "保存档案失败": "Couldn't save the archive",
   "手动编辑本章档案": "Edit this chapter's archive",
-  "保存档案": "Save archive",
   "没有可编辑的档案。": "There's no archive to edit.",
   "手动修正只改档案本身，不会改动正文；保存后该章档案不再标记为过期。":
     "Manual edits change only the archive, never the manuscript. After saving, this chapter's archive is no longer marked as out of date.",
@@ -146,7 +146,6 @@ export const archives: Record<string, TranslateValue> = {
   "尚未设置目标字数（在编辑信息里补充）": "No word goal set (add one in Edit details)",
   "开始创作": "Started",
   "平均章长": "Average chapter length",
-  "故事档案": "Story archive",
   "查看": "View",
   "最新档案": "Up to date",
   "待更新": "Needs update",
@@ -157,7 +156,6 @@ export const archives: Record<string, TranslateValue> = {
   // 块级 diff
   "接受第 {n} 块改动": "Accept change in block {n}",
   "第 {n} 块": "Block {n}",
-  "{count} 字": { one: "{count} character", other: "{count} characters" },
   "（空段落）": "(empty paragraph)",
   "（无内容）": "(no content)",
   "共 {count} 块改动": { one: "{count} changed block", other: "{count} changed blocks" },
@@ -188,4 +186,85 @@ export const archives: Record<string, TranslateValue> = {
   "当前浏览器不支持流式响应": "This browser does not support streaming responses.",
   "读取提取结果时中断": "The extraction result stream was interrupted.",
   "没有收到档案结果，连接可能中断了，请重试。": "No archive result arrived. The connection may have dropped; retry.",
+
+  // 记忆体检（F4）：components/archives/MemoryHealthBar + lib/ai/memory-health 的 issue / passed 文案。
+  "记忆体检": "Memory health",
+  "体检中…": "Running the checkup…",
+  "体检报告加载失败": "Couldn't load the health report",
+  "体检报告加载失败：{error}": "Couldn't load the health report: {error}",
+  "体检通过，没有发现问题": "Checkup passed — no issues found",
+  "重新体检": "Re-run checkup",
+  "展开体检详情": "Expand checkup details",
+  "阻断 {count}": "{count} blocking",
+  "提醒 {count}": "{count} warnings",
+  "提示 {count}": "{count} notices",
+  // —— issue 消息（lib/ai/memory-health.ts，渲染时 tr(issue.message) 动态取键）
+  "第 {n} 章《{title}》还没有档案": "Chapter {n} \"{title}\" has no archive yet",
+  "另有 {count} 章写了正文但还没有档案": {
+    one: "{count} more chapter with prose has no archive yet",
+    other: "{count} more chapters with prose have no archive yet",
+  },
+  "第 {n} 章《{title}》的档案已过期": "The archive for chapter {n} \"{title}\" is out of date",
+  "第 {n} 章《{title}》有 {count} 条状态是占位或抄自全书终态，不进提示词": {
+    one: "Chapter {n} \"{title}\" has {count} state row that's a placeholder or a copy of the book's ending state — it isn't sent to the AI",
+    other:
+      "Chapter {n} \"{title}\" has {count} state rows that are placeholders or copies of the book's ending state — they aren't sent to the AI",
+  },
+  "另有 {count} 章有占位或抄自全书终态的状态行": {
+    one: "{count} more chapter has placeholder or end-state rows",
+    other: "{count} more chapters have placeholder or end-state rows",
+  },
+  "第 {n} 章《{title}》的档案正在自动抽取": "The archive for chapter {n} \"{title}\" is being extracted automatically",
+  "第 {n} 章《{title}》的档案已入队，等待自动抽取": "The archive for chapter {n} \"{title}\" is queued for automatic extraction",
+  "另有 {count} 章的档案还在抽取队列里": {
+    one: "{count} more chapter's archive is still in the extraction queue",
+    other: "{count} more chapters' archives are still in the extraction queue",
+  },
+  "第 {n} 章《{title}》的档案自动抽取失败：{error}": "Automatic archive extraction failed for chapter {n} \"{title}\": {error}",
+  "《{title}》有 {count} 条待确认冲突": {
+    one: "\"{title}\" has {count} conflict to review",
+    other: "\"{title}\" has {count} conflicts to review",
+  },
+  "伏笔「{title}」已 {age} 章未推进（{label}上限 {limit} 章）":
+    "\"{title}\" hasn't advanced for {age} chapters ({label} limit is {limit} chapters)",
+  "档案里出现未登记的硬事实：{topic}": "The archive contains an unregistered hard fact: {topic}",
+  "L0 硬契约共 {count} 条，超过 {limit} 行的注入上限：写单章时最多进 {limit} 条（关系债与主线伏笔优先），{dropped} 条要靠翻旧账补（关系债 {debts} · 主线伏笔 {promises} · 正典事件 {canon}）":
+    "{count} L0 hard contracts exceed the {limit}-line injection limit: a single chapter gets at most {limit} of them (debts and foreshadowing first), and the other {dropped} have to be recovered from the recap (debts {debts} · foreshadowing {promises} · canon events {canon})",
+  "档案派生的硬事实占 {percent}%，多数没有结构化登记":
+    "Archive-derived hard facts make up {percent}% — most aren't structurally registered",
+  "档案锚句与正文不一致：{quote}（《{title}》）":
+    "Archive quote anchor doesn't match the manuscript: {quote} (\"{title}\")",
+  // —— 通过项消息
+  "写了正文的章节都有档案": "Every chapter with prose has an archive",
+  "没有过期档案": "No out-of-date archives",
+  "没有待确认冲突": "No conflicts to review",
+  "没有占位或抄自终态的状态行": "No placeholder or ending-state rows",
+  "活跃伏笔都在推进时限内": "All active foreshadowing threads are within their advance limits",
+  "硬事实都已完成结构化登记": "All hard facts are structurally registered",
+  "档案锚句与正文一致": "Archive quote anchors all match the manuscript",
+  // —— 档案抽取队列条（components/archives/ArchiveJobBar.tsx）
+  "档案队列": "Archive queue",
+  "抽取中 {count}": { one: "extracting {count}", other: "extracting {count}" },
+  "排队 {count}": { one: "{count} queued", other: "{count} queued" },
+  "失败 {count}": { one: "{count} failed", other: "{count} failed" },
+  "展开失败详情": "Show failures",
+  "收起失败详情": "Hide failures",
+  "《{title}》": "\"{title}\"",
+  "重试": "Retry",
+  "已重新排队": "Queued again",
+  "第 {title} 章的档案会重新抽取。": "The archive for \"{title}\" will be extracted again.",
+  "重试失败": "Retry failed",
+  "档案队列加载失败：{error}": "Couldn't load the archive queue: {error}",
+  "正文事实": "Text fact",
+  "作者设定": "Author setting",
+  "待确认推测": "Unconfirmed guess",
+  "计划（尚未发生）": "Plan (not yet happened)",
+  "这条状态的依据": "Basis for this state",
+  "这条设定的依据": "Basis for this setting",
+  "推测与计划不算已成立事实：不进硬契约，注入时带标注。":
+    "Guesses and plans are not established facts: they stay out of hard contracts and are labelled when injected.",
+  "角色名 · 本章结束时的状态 · 本章发生的变化 · 这条状态的依据":
+    "Character · state at chapter end · what changed this chapter · basis for this state",
+  "设定名 · 本章被推进或改变的部分 · 这条设定的依据":
+    "Setting · part advanced or changed this chapter · basis for this setting",
 }

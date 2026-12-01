@@ -122,7 +122,7 @@ git push origin vX.Y.Z
 
 Pushing the tag is what triggers the [release workflow](../../.github/workflows/release.yml): it checks that the tag matches the package version, then builds, tests, and packs once. **A PR merge alone does not publish.** GitHub Releases and npm receive the same `dsh-xxzztai.tgz`. Stable npm versions use `latest`, and prereleases use `next`.
 
-The npm Trusted Publisher binds `release.yml` in `xxzztai/dsh-xxzztai` and permits `npm publish`. The workflow authenticates with OIDC. Test the package in an isolated profile by creating a novel, connecting a model, and reviewing an AI edit.
+The npm Trusted Publisher binds `release.yml` in `eason799/dsh-xxzztai` and permits `npm publish`. The workflow authenticates with OIDC. Test the package in an isolated profile by creating a novel, connecting a model, and reviewing an AI edit.
 
 Builds generate `dist/` and ship it in the archive. Developers link the checkout. The catalog entry uses [market-entry.yml](../market-entry.yml), while [screenshots.json](../../screenshots.json) provides gallery images. The market links npm using the manifest's `repository` field.
 

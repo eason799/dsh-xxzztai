@@ -79,6 +79,7 @@ export function mergeSettings(current: AppSettings, patch: Partial<AppSettings>)
         }
       : current.models,
     customAgent: patch.customAgent ? { ...current.customAgent, ...patch.customAgent } : current.customAgent,
+    image: patch.image ? { ...current.image, ...patch.image } : current.image,
     aiPricing: patch.aiPricing ? { ...current.aiPricing, ...patch.aiPricing } : current.aiPricing,
   };
 }
@@ -100,6 +101,9 @@ export function mergePatches(
   }
   if (pending.customAgent || patch.customAgent) {
     next.customAgent = { ...(pending.customAgent ?? {}), ...(patch.customAgent ?? {}) } as AppSettings["customAgent"];
+  }
+  if (pending.image || patch.image) {
+    next.image = { ...(pending.image ?? {}), ...(patch.image ?? {}) } as AppSettings["image"];
   }
   if (pending.aiPricing || patch.aiPricing) {
     next.aiPricing = { ...(pending.aiPricing ?? {}), ...(patch.aiPricing ?? {}) } as AppSettings["aiPricing"];

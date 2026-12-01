@@ -118,12 +118,15 @@ export async function* runAgent(request: AgentRequest, signal?: AbortSignal): As
         yield { type: "agent", run }
         let receipt: Fields
         try {
-          const { changes, skipped } = await organizeNotes(run, workspace, request, complete, budget, new Set([id]), signal)
+          const { changes, skipped, ignoredQuotes } = await organizeNotes(run, workspace, request, complete, budget, new Set([id]), signal)
           step.targets = changes.map(change => ({ kind: change.kind, id: change.targetId ?? change.id, title: change.title, changeId: change.id }))
           step.status = skipped ? changes.length ? "partial" : "error" : "complete"
-          step.detail = "{accepted} 项候选已准备，{failed} 项未完成"
-          step.detailValues = { accepted: changes.length, failed: skipped }
+          step.detail = ignoredQuotes
+            ? "{accepted} 项候选已准备，{failed} 项未完成；{count} 条引文未在原文中找到，已忽略"
+            : "{accepted} 项候选已准备，{failed} 项未完成"
+          step.detailValues = { accepted: changes.length, failed: skipped, ...(ignoredQuotes ? { count: ignoredQuotes } : {}) }
           receipt = { ok: skipped === 0, changes: step.targets, skipped,
+            ...(ignoredQuotes ? { ignoredQuotes } : {}),
             ...(skipped ? { error: "部分资料未通过原文和重复项校验。" } : {}) }
         } catch (error) {
           signal?.throwIfAborted()

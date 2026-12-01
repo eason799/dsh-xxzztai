@@ -236,6 +236,23 @@ html[data-prose-font="sans"] .prose-paper,
 .prose-paper p:has(> br:only-child) {
   text-indent: 0;
 }
+/* 正文插图：生成成功后自动插在选中段落之后；只是正文里的一个块，不参与字数 */
+.prose-paper figure.prose-illustration {
+  margin: 1.4em 0 1.6em;
+  text-indent: 0;
+  text-align: center;
+}
+.prose-paper figure.prose-illustration img {
+  display: block;
+  width: 100%;
+  margin: 0 auto;
+  border-radius: 6px;
+  background: var(--surface-2, #f3f1ec);
+}
+.prose-paper figure.prose-illustration.ProseMirror-selectednode {
+  outline: 2px solid var(--accent, #8a6520);
+  outline-offset: 3px;
+}
 .prose-paper h1,
 .prose-paper h2,
 .prose-paper h3 {

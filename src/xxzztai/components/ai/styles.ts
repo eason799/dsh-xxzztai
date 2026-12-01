@@ -2,7 +2,8 @@
 
 /**
  * 文风快捷选项：写入 ContextConfig.customInstruction，随每次对话请求发送。
- * 说明：这里只是「作者的写作偏好」，不是模型能力开关；清空后不携带任何文风指令。
+ * 说明：这里只是「作者的临时写作偏好」，不是模型能力开关；不选 = 跟随作品自己的
+ * 文风基准（Novel.styleGuide），此时不携带任何文风指令。
  */
 
 export interface StyleOption {

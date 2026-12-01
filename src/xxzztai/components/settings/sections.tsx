@@ -11,6 +11,7 @@ import {
   Cpu,
   Database,
   Info,
+  Image as ImageIcon,
   Palette,
   RefreshCw,
   ScrollText,
@@ -27,12 +28,14 @@ import { AppearanceSection } from "./AppearanceSection";
 import { ContextSection } from "./ContextSection";
 import { DataSection } from "./DataSection";
 import { EditorSection } from "./EditorSection";
+import { ImageSection } from "./ImageSection";
 import { PresetsSection } from "./PresetsSection";
 import { ProvidersSection } from "./ProvidersSection";
 import type { SettingsEditor } from "./useSettingsEditor";
 
 export type SettingsSectionKey =
   | "providers"
+  | "image"
   | "presets"
   | "agents"
   | "context"
@@ -54,6 +57,12 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
     label: "模型服务",
     description: "DSH 模型路由与 DeepSeek API",
     icon: <Cpu className="size-3.5" aria-hidden />,
+  },
+  {
+    key: "image",
+    label: "图像生成",
+    description: "配图 Base URL、模型与 Key",
+    icon: <ImageIcon className="size-3.5" aria-hidden />,
   },
   {
     key: "presets",
@@ -118,6 +127,8 @@ export function SettingsSectionContent({
   switch (active) {
     case "providers":
       return <ProvidersSection settings={settings} update={update} />;
+    case "image":
+      return <ImageSection settings={settings} update={update} />;
     case "presets":
       return <PresetsSection />;
     case "agents":

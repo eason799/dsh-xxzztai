@@ -297,7 +297,7 @@ export function LocationEditor({
         </EditorSection>
 
         <EditorSection title="谁在这里" hint={tr("平时谁在、谁说了算。没有角色卡也可以先写名字。")}>
-          <AiTextField ai={false} label="常驻" field="地点常驻" feature="world-card" novelId={novelId} value={draft.occupants} onChange={(value) => update("occupants", value)} rows={2} placeholder={tr("账房周晚常年守在石阶上。孙掌柜只在午后来。")} />
+          <AiTextField ai={false} label="常驻" field="地点常驻" feature="world-card" novelId={novelId} value={draft.occupants} onChange={(value) => update("occupants", value)} rows={2} placeholder={tr("账房老周常年守在顺水堂。何九爷只在午后来。")} />
         </EditorSection>
 
         <EditorSection title="规矩与危险" hint={tr("进得去吗，什么不能做，哪里会出事。")}>
@@ -309,7 +309,7 @@ export function LocationEditor({
         </EditorSection>
 
         <EditorSection title="此刻" hint={tr("现在的样子：完好、被毁、被占、封了、换了季。和一眼印象分开记。")}>
-          <AiTextField ai={false} label="当前状态" field="地点现状" feature="world-card" novelId={novelId} value={draft.currentState} onChange={(value) => update("currentState", value)} rows={2} placeholder={tr("跳板还在。第三级石阶上多了一只纸船。")} />
+          <AiTextField ai={false} label="当前状态" field="地点现状" feature="world-card" novelId={novelId} value={draft.currentState} onChange={(value) => update("currentState", value)} rows={2} placeholder={tr("灯塔的门锁还在。铃舌却不见了。")} />
         </EditorSection>
 
         <EditorSection title="标签" hint={tr("用于筛选与速查，不进入正文。")}>

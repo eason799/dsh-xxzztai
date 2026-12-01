@@ -218,7 +218,7 @@ export function NovelOutlinePanel({
             <StringListEditor
               items={draft.hooks}
               onChange={(items) => update("hooks", items)}
-              placeholder={tr("例如：潮信为什么会写回收件人自己")}
+              placeholder={tr("例如：铃腹里的字是谁刻的")}
               emptyHint={tr("列几条让读者愿意追下去的钩子。")}
               ai={{ feature: "outline-novel", novelId, field: "卖点与核心冲突" }}
             />
@@ -316,7 +316,7 @@ export function NovelOutlinePanel({
             <StringListEditor
               items={draft.worldRules}
               onChange={(items) => update("worldRules", items)}
-              placeholder={tr("例如：潮信必须在涨潮前送达")}
+              placeholder={tr("例如：九号那夜的灯是被人熄的")}
               emptyHint={tr("写下 AI 写正文时必须遵守的硬规则。")}
               ai={{ feature: "outline-novel", novelId, field: "世界硬规则" }}
             />

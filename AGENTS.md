@@ -134,7 +134,7 @@ These are hard rules. The repository owner has final say.
 
 1. **Never merge a pull request on your own.** Creating a PR is fine when asked; merging requires an explicit instruction from the owner for that specific PR.
 2. **Never push a tag.** A tag push triggers `.github/workflows/release.yml`, which creates a GitHub Release and publishes to npm. Only the owner decides when to release.
-3. **Never publish to npm**, run `npm publish`, or bump versions as part of routine work unless asked.
+3. **Never publish to npm or push tags.** A version bump alone is not a release: **every code change must bump `package.json` / `package-lock.json`** (`npm version patch|minor --no-git-tag-version`; bugfix = patch, feature = minor). Reusing the current version for a new build is not allowed.
 4. **Never rewrite public history** (`push --force`, reset `main`, delete merged commits). If something went wrong, add a revert commit and explain it.
 5. By default: work on a branch, run `npm test`, show the diff, and wait for review. Push to `main` only when the owner explicitly says to push directly.
 6. Do not commit `dist/`, `src/generated/`, `client/styles.generated.css`, `.tmp-test/`, or `.acl-recovery/`.
@@ -144,6 +144,7 @@ These are hard rules. The repository owner has final say.
 ## 7. Before you call it done
 
 - [ ] `npm test` passes (build, manifest check, i18n check, smoke).
+- [ ] The version was bumped for this change (`package.json` and `package-lock.json` agree), and the README roadmap entry names the current version.
 - [ ] Both Chinese and English UIs were opened and visually checked; no untranslated chrome, no truncated buttons, no overlapping text.
 - [ ] Narrow (~860 px) and desktop (~1440 px) layouts checked for the screens touched.
 - [ ] New user-visible strings have English dictionary entries; `node scripts/check-i18n.mjs` reports 0 missing.

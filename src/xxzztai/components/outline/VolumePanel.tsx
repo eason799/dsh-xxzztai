@@ -377,7 +377,7 @@ export function VolumePanel({
           autoFocus
           label={tr("卷名")}
           value={newTitle}
-          placeholder={tr("例如：第一卷 · 退潮")}
+          placeholder={tr("例如：卷一 雾里寻铃")}
           onChange={(event) => setNewTitle(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter") void createVolume();
@@ -404,7 +404,7 @@ export function VolumePanel({
           autoFocus
           label={tr("卷名")}
           value={renameTitle}
-          placeholder={tr("例如：第一卷 · 退潮")}
+          placeholder={tr("例如：卷一 雾里寻铃")}
           onChange={(event) => setRenameTitle(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter") void submitRename();

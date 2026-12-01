@@ -4,7 +4,7 @@ import { mergeContextConfig } from "./engine"
 import { buildBudgetBrief } from "../../../../scripts/lib/brief-budget.mjs"
 
 /** Hard contracts survive budget trimming; everything else is optional evidence. */
-const HARD_SECTIONS = new Set(["work-info", "instruction", "selection", "mentions", "chapter-blueprint", "canon-events"])
+const HARD_SECTIONS = new Set(["work-info", "instruction", "selection", "mentions", "chapter-blueprint", "canon-events", "hard-contracts"])
 
 export function buildChapterBrief(input: {
   novelId: ID

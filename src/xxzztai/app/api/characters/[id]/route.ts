@@ -1,7 +1,7 @@
 import { bad, handle, notFound, ok } from "@/lib/api-utils";
 import * as repo from "@/lib/repo";
 import type { Character } from "@/lib/types";
-import { CHARACTER_ROLES, invalidCognition, invalidDebts, invalidMemories, isObject, pickEnum, pickFields, readBody, type FieldSpec } from "@/app/api/_lib/http";
+import { CHARACTER_ROLES, invalidCognition, invalidDebts, invalidMemories, invalidSpeechProfile, isObject, pickEnum, pickFields, readBody, type FieldSpec } from "@/app/api/_lib/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,6 +19,7 @@ const CHARACTER_FIELDS: FieldSpec = {
   secrets: "str",
   arc: "str",
   speechStyle: "str",
+  speechProfile: "json",
   relations: "json",
   currentState: "str",
   selfNarrative: "str",
@@ -63,6 +64,9 @@ export const PATCH = handle<{ id: string }>(async (request, { params }) => {
     if (!patch.name) return bad("角色名不能为空");
   }
   if (patch.relations !== undefined && invalidRelations(patch.relations)) return bad("relations 格式不正确");
+  if (patch.speechProfile !== undefined && invalidSpeechProfile(patch.speechProfile)) {
+    return bad("语言基因格式不正确：口头禅与禁说词必须是字符串数组");
+  }
   if (patch.cognition !== undefined && invalidCognition(patch.cognition)) return bad("认知条目格式不正确：每条需要主题、内容与确信度（known/suspected/assumed）");
   if (patch.memories !== undefined && invalidMemories(patch.memories)) return bad("记忆条目格式不正确：每条需要内容、层级（fact/emotion/relation）与权重（1-5）");
   if (patch.debts !== undefined && invalidDebts(patch.debts)) return bad("关系债格式不正确：每条需要对象、类别、内容、权重（1-5）与状态（open/settled/broken）");

@@ -21,11 +21,12 @@ import {
 import { Badge, Button, Card, ConfirmDialog, Sheet, useToast } from "@/components/ui/kit";
 import { apiDelete, apiPatch, notifyDataChanged } from "@/lib/client/api";
 import { useT } from "@/lib/i18n";
-import { ARCHIVE_STATUS_LABEL, type Chapter, type StoryArchive } from "@/lib/types";
+import { ARCHIVE_CLAIM_LABEL, ARCHIVE_STATUS_LABEL, type Chapter, type StoryArchive } from "@/lib/types";
 import { cn, formatRelativeTime, formatWords } from "@/lib/ui/cn";
 import { PanelCard, stripChapterNumber } from "@/components/outline/form-kit";
 import { extractChapterArchive } from "./extract";
 import { ArchiveEditor } from "./ArchiveEditor";
+import { isPlaceholderState } from "@/lib/ai/state-quality";
 
 function EmptyBlock({ text }: { text: string }) {
   return <p className="px-4 py-4 text-[12px] text-ink-3">{text}</p>;
@@ -281,22 +282,39 @@ export function ArchiveDetail({
         )}
       </PanelCard>
 
-      <PanelCard title={tr("角色档案")} icon={<Users className="size-3.5" />} description={tr("角色名 · 本章结束时的状态 · 本章发生的变化")}>
+      <PanelCard title={tr("角色档案")} icon={<Users className="size-3.5" />} description={tr("角色名 · 本章结束时的状态 · 本章发生的变化 · 这条状态的依据")}>
         {archive.characterStates.length === 0 ? (
           <EmptyBlock text={tr("本章没有角色状态记录。")} />
         ) : (
           <div>
             {archive.characterStates.map((item, index) => (
               <Row key={index} label={<span className="text-ink-2">{item.name || tr("未命名角色")}</span>}>
-                <p>{item.state || tr("状态未记录")}</p>
+                <p>
+                  {item.state || tr("状态未记录")}
+                  {item.claim === "speculation" || item.claim === "plan" ? (
+                    <span className="ml-2 inline-block align-middle">
+                      <Badge tone="gold">{tr(ARCHIVE_CLAIM_LABEL[item.claim])}</Badge>
+                    </span>
+                  ) : null}
+                  {item.quality === "weak" || (item.state.trim() && isPlaceholderState(item.state)) ? (
+                    <span className="ml-2 inline-block align-middle">
+                      <Badge tone="gold">{tr("不进提示词")}</Badge>
+                    </span>
+                  ) : null}
+                </p>
                 {item.changes ? <p className="mt-0.5 text-ink-3">{tr("变化：{changes}", { changes: item.changes })}</p> : null}
+                {item.quality === "weak" || (item.state.trim() && isPlaceholderState(item.state)) ? (
+                  <p className="mt-0.5 text-ink-3">
+                    {tr("占位（在场/被牵动）或抄自角色卡的全书终态，不会注入提示词。改写成这一章结束时的具体状态，后续章节才会用上它。")}
+                  </p>
+                ) : null}
               </Row>
             ))}
           </div>
         )}
       </PanelCard>
 
-      <PanelCard title={tr("设定档案")} icon={<Link2 className="size-3.5" />} description={tr("设定名 · 本章被推进或改变的部分")}>
+      <PanelCard title={tr("设定档案")} icon={<Link2 className="size-3.5" />} description={tr("设定名 · 本章被推进或改变的部分 · 这条设定的依据")}>
         {archive.settingStates.length === 0 ? (
           <EmptyBlock text={tr("本章没有设定变动记录。")} />
         ) : (
@@ -304,6 +322,11 @@ export function ArchiveDetail({
             {archive.settingStates.map((item, index) => (
               <Row key={index} label={<span className="text-ink-2">{item.title || tr("未命名设定")}</span>}>
                 {item.state || tr("状态未记录")}
+                {item.claim === "speculation" || item.claim === "plan" ? (
+                  <span className="ml-2 inline-block align-middle">
+                    <Badge tone="gold">{tr(ARCHIVE_CLAIM_LABEL[item.claim])}</Badge>
+                  </span>
+                ) : null}
               </Row>
             ))}
           </div>

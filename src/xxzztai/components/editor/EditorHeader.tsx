@@ -60,6 +60,9 @@ interface EditorHeaderProps {
   /** 相邻章导航；到头（或章节顺序未知）时不传，按钮禁用 */
   onPrevChapter?: () => void;
   onNextChapter?: () => void;
+  /** 全书待审的正文改动处数；0 时整颗徽标不渲染（不显示 0） */
+  pendingReviewCount?: number;
+  onOpenPendingReview?: () => void;
 }
 
 /** 编辑器顶栏：返回上一级、作品名、面包屑、保存状态、主题、沉浸、AI */
@@ -90,6 +93,8 @@ export function EditorHeader({
   nextChapterTitle = null,
   onPrevChapter,
   onNextChapter,
+  pendingReviewCount = 0,
+  onOpenPendingReview,
 }: EditorHeaderProps) {
   const tr = useT();
   const backText = tr(backLabel ?? "返回概览");
@@ -175,6 +180,19 @@ export function EditorHeader({
       ) : null}
 
       <div className="ml-auto flex shrink-0 items-center gap-1">
+        {pendingReviewCount > 0 ? (
+          <Tooltip label={tr("查看待审改动，共 {n} 处", { n: pendingReviewCount })}>
+            <button
+              type="button"
+              onClick={onOpenPendingReview}
+              aria-label={tr("查看待审改动，共 {n} 处", { n: pendingReviewCount })}
+              className="hidden shrink-0 items-center gap-1 rounded-full border border-accent/25 bg-accent-soft px-2 py-0.5 text-[11px] text-accent transition-colors duration-150 hover:bg-accent/15 @min-[640px]/editor-header:inline-flex"
+            >
+              <span aria-hidden className="size-1.5 rounded-full bg-accent" />
+              <span className="tabular-nums">{tr("{n} 处待审", { n: pendingReviewCount })}</span>
+            </button>
+          </Tooltip>
+        ) : null}
         <SaveIndicator state={saveState} lastSavedAt={lastSavedAt} className="mr-1 hidden @min-[640px]/editor-header:inline-flex" />
         <SaveButton onSave={onSave} saving={saveState === "saving"} disabled={!canSave} />
 

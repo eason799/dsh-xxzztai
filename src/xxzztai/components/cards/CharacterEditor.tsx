@@ -23,9 +23,12 @@ import { referenceCardInAssistant } from "@/lib/editor/hand-off";
 import { ModelKeyHint } from "@/components/ai/ModelKeyHint";
 import { AiTextField, TagsInput, stripChapterNumber, unwrapEntity, useErrorToast } from "@/components/outline/form-kit";
 import { apiDelete, apiPatch, apiPost, notifyDataChanged, useApi } from "@/lib/client/api";
-import type { Character, CharacterRelation, CognitionCertainty, CognitionEntry, MemoryEntry, MemoryKind, MemoryStatus, RelationshipDebt, RelationshipDebtKind, RelationshipDebtStatus } from "@/lib/types";
+import { toItems } from "@/lib/editor/normalize";
+import { stateBeforeChapter } from "@/lib/ai/chapter-state";
+import type { Character, CharacterRelation, CognitionCertainty, CognitionEntry, MemoryEntry, MemoryKind, MemoryStatus, RelationshipDebt, RelationshipDebtKind, RelationshipDebtStatus, SpeechProfile, StoryArchive } from "@/lib/types";
 import { CHARACTER_ROLE_LABEL, COGNITION_CERTAINTY_LABEL, MEMORY_KIND_LABEL, MEMORY_STATUS_LABEL, RELATIONSHIP_DEBT_KIND_LABEL, RELATIONSHIP_DEBT_STATUS_LABEL } from "@/lib/types";
 import { RelationsEditor } from "./RelationsEditor";
+import { SpeechBackfillDialog } from "./SpeechBackfillDialog";
 import { useT } from "@/lib/i18n";
 
 interface CharacterDraft {
@@ -41,6 +44,7 @@ interface CharacterDraft {
   secrets: string;
   arc: string;
   speechStyle: string;
+  speechProfile: SpeechProfile;
   currentState: string;
   selfNarrative: string;
   fear: string;
@@ -73,6 +77,7 @@ function emptyDraft(): CharacterDraft {
     secrets: "",
     arc: "",
     speechStyle: "",
+    speechProfile: { catchphrases: [], forbidden: [] },
     currentState: "",
     selfNarrative: "",
     fear: "",
@@ -106,6 +111,12 @@ function toDraft(character: Character): CharacterDraft {
     secrets: character.secrets,
     arc: character.arc,
     speechStyle: character.speechStyle,
+    speechProfile: {
+      rhythm: character.speechProfile?.rhythm,
+      catchphrases: [...(character.speechProfile?.catchphrases ?? [])],
+      forbidden: [...(character.speechProfile?.forbidden ?? [])],
+      signatureAction: character.speechProfile?.signatureAction,
+    },
     currentState: character.currentState,
     selfNarrative: character.selfNarrative,
     fear: character.fear,
@@ -140,6 +151,9 @@ function CognitionEditor({ entries, onChange }: { entries: CognitionEntry[]; onC
   };
   return (
     <div className="space-y-2">
+      <p className="text-[11.5px] leading-4 text-ink-4">
+        {tr("章号留空 = 一直有效。写作第 N 章时，只用第 N 章当时成立的那部分认知——他还不该知道的事，不会提前出现在提示词里。")}
+      </p>
       {entries.map((entry, index) => (
         <div key={entry.id || index} className="rounded-lg border border-line p-2.5">
           <div className="flex items-center gap-2">
@@ -172,7 +186,7 @@ function CognitionEditor({ entries, onChange }: { entries: CognitionEntry[]; onC
               onChange(next);
             }}
           />
-          <div className="mt-1.5 flex items-end gap-2">
+          <div className="mt-1.5 flex flex-wrap items-end gap-2">
             <div className="w-40">
               <Select
                 label={null}
@@ -185,18 +199,54 @@ function CognitionEditor({ entries, onChange }: { entries: CognitionEntry[]; onC
                 options={CERTAINTY_OPTIONS.map((option) => ({ value: option.value, label: tr(option.label) }))}
               />
             </div>
-            <div className="min-w-0 flex-1">
+            <div className="w-24" title={tr("从第几章获知（留空 = 一直知道）")}>
+              <span className="mb-1 block text-[10.5px] leading-none text-ink-3">{tr("自第几章")}</span>
               <Input
                 label={null}
-                value={entry.note}
-                placeholder={tr("备注：从哪来、什么时候会被戳破")}
+                type="number"
+                min={1}
+                inputMode="numeric"
+                className="h-9 px-2 text-[12.5px]"
+                placeholder="—"
+                aria-label={tr("从第几章获知（留空 = 一直知道）")}
+                value={entry.fromChapter ?? ""}
                 onChange={(event) => {
                   const next = [...entries];
-                  next[index] = { ...entry, note: event.target.value };
+                  next[index] = { ...entry, fromChapter: parseChapterWindow(event.target.value) };
                   onChange(next);
                 }}
               />
             </div>
+            <div className="w-24" title={tr("到第几章被推翻（留空 = 至今成立）")}>
+              <span className="mb-1 block text-[10.5px] leading-none text-ink-3">{tr("至第几章")}</span>
+              <Input
+                label={null}
+                type="number"
+                min={1}
+                inputMode="numeric"
+                className="h-9 px-2 text-[12.5px]"
+                placeholder="—"
+                aria-label={tr("到第几章被推翻（留空 = 至今成立）")}
+                value={entry.untilChapter ?? ""}
+                onChange={(event) => {
+                  const next = [...entries];
+                  next[index] = { ...entry, untilChapter: parseChapterWindow(event.target.value) };
+                  onChange(next);
+                }}
+              />
+            </div>
+          </div>
+          <div className="mt-1.5">
+            <Input
+              label={null}
+              value={entry.note}
+              placeholder={tr("备注：从哪来、什么时候会被戳破")}
+              onChange={(event) => {
+                const next = [...entries];
+                next[index] = { ...entry, note: event.target.value };
+                onChange(next);
+              }}
+            />
           </div>
         </div>
       ))}
@@ -271,6 +321,12 @@ function MemoryEditor({ entries, onChange }: { entries: MemoryEntry[]; onChange:
       </Button>
     </div>
   );
+}
+
+/** 章号窗输入：空串 / 非法值一律落成 null（= 不设边界），避免把 0 或 NaN 存进角色卡。 */
+function parseChapterWindow(raw: string): number | null {
+  const value = Number.parseInt(raw, 10);
+  return Number.isFinite(value) && value >= 1 ? value : null;
 }
 
 function cnCertainty(className: string): string {
@@ -351,6 +407,7 @@ export function CharacterEditor({
   character,
   characters,
   chapters,
+  chapterId = null,
   onClose,
   onSaved,
   onDeleted,
@@ -361,6 +418,8 @@ export function CharacterEditor({
   character: Character | null;
   characters: Character[];
   chapters: { id: string; orderIndex: number; title: string }[];
+  /** 写作台当前打开的章节；有它才能回显「这一章的提示词里会用哪份状态」。 */
+  chapterId?: string | null;
   onClose: () => void;
   onSaved: (saved: Character) => void;
   onDeleted: () => void;
@@ -377,6 +436,7 @@ export function CharacterEditor({
   const baseStampRef=React.useRef(character?.updatedAt);
   const [deleting, setDeleting] = React.useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = React.useState(false);
+  const [speechBackfillOpen, setSpeechBackfillOpen] = React.useState(false);
   const [savedId, setSavedId] = React.useState<string | null>(character?.id ?? null);
   const [minimized, setMinimized] = React.useState(false);
   const nextFloatKey = open ? (character?.id ?? "new") : "closed";
@@ -392,6 +452,26 @@ export function CharacterEditor({
   useErrorToast(detailApi.error, "角色详情加载失败");
 
   const source = character ? detailApi.data && detailApi.data.id === character.id ? detailApi.data : character : null;
+
+  // 「这一章的提示词里会用哪份状态」：和 lib/ai/context.ts 第 4c 段同一口径，
+  // 免得编辑框里的全书终态被误读成本章事实（老周第 4 章就曾被这种错位读成「已故」）。
+  const archivesApi = useApi<unknown>(open && character ? `/api/archives?novelId=${encodeURIComponent(novelId)}` : null);
+  const asOf = React.useMemo(() => {
+    if (!character || !chapterId) return null;
+    const current = chapters.find((chapter) => chapter.id === chapterId);
+    if (!current) return null;
+    const archives = toItems<StoryArchive>(archivesApi.data);
+    const chapterById = new Map(chapters.map((chapter) => [chapter.id, chapter]));
+    const state = stateBeforeChapter(
+      archives,
+      (id) => chapterById.get(id)?.orderIndex,
+      (id) => chapterById.get(id)?.title ?? "",
+      current.orderIndex,
+      [character.name, ...character.aliases],
+      source?.currentState ?? character.currentState,
+    );
+    return { currentTitle: current.title, state, hasArchives: archives.length > 0 };
+  }, [character, chapterId, chapters, archivesApi.data, source]);
 
   React.useEffect(() => {
     if (lastInitKey.current === initKey) return;
@@ -521,6 +601,57 @@ export function CharacterEditor({
             onChange={(value) => update("speechStyle", value)}
             rows={2}
             placeholder="句长、口癖、称呼习惯，最好举例"
+          />
+        </EditorSection>
+
+        <EditorSection title="语言基因" hint={tr("这个角色独有的说话印记：句式节奏、口头禅、禁说词与标志性小动作。它作为 L0 硬约束注入上下文，AI 写对话时要守住。")}>
+          <div className="flex items-center justify-between gap-2 rounded-md bg-surface-2/50 px-2.5 py-2">
+            <p className="min-w-0 text-[11.5px] leading-4 text-ink-3">
+              {tr("语言基因还是空的？可以从正文里把他说过的话捞出来，先给一组候选。")}
+            </p>
+            <Button
+              variant="ghost"
+              disabled={!character}
+              onClick={() => setSpeechBackfillOpen(true)}
+              className="shrink-0"
+            >
+              <Sparkles className="mr-1 size-3.5" />
+              {tr("从正文回填")}
+            </Button>
+          </div>
+          <AiTextField
+            ai={false}
+            label="句式节奏"
+            field="角色句式节奏"
+            feature="character-card"
+            novelId={novelId}
+            value={draft.speechProfile.rhythm ?? ""}
+            onChange={(value) => update("speechProfile", { ...draft.speechProfile, rhythm: value || undefined })}
+            rows={2}
+            placeholder="短句还是长句？爱反问还是排比？举个例子"
+          />
+          <TagsInput
+            label="口头禅"
+            value={draft.speechProfile.catchphrases}
+            onChange={(catchphrases) => update("speechProfile", { ...draft.speechProfile, catchphrases })}
+            placeholder="高频挂在嘴边的词，回车添加，最多记 3 条"
+          />
+          <TagsInput
+            label="禁说词"
+            value={draft.speechProfile.forbidden}
+            onChange={(forbidden) => update("speechProfile", { ...draft.speechProfile, forbidden })}
+            placeholder="这个角色绝不会说的词或句式"
+          />
+          <AiTextField
+            ai={false}
+            label="标志性小动作"
+            field="角色标志性小动作"
+            feature="character-card"
+            novelId={novelId}
+            value={draft.speechProfile.signatureAction ?? ""}
+            onChange={(value) => update("speechProfile", { ...draft.speechProfile, signatureAction: value || undefined })}
+            rows={2}
+            placeholder="说话时伴随的习惯动作，如摩挲扳指"
           />
         </EditorSection>
 
@@ -663,10 +794,24 @@ export function CharacterEditor({
           <MemoryEditor entries={draft.memories} onChange={(entries) => update("memories", entries)} />
         </EditorSection>
 
-        <EditorSection title="当前状态" hint={tr("最近一章结束时的处境；故事档案会自动更新这里。")}>
+        <EditorSection title="当前状态" hint={tr("这里记的是全书最新的处境（写完之后往回看），常常就是结局。它不是某一章的状态：写第 N 章时，模型只认本章之前的故事档案。")}>
+          {asOf ? (
+            <p className="rounded-lg border border-line bg-surface-2 px-2.5 py-2 text-[11.5px] leading-4 text-ink-2">
+              {asOf.state
+                ? tr("本章（{title}）提示词里会用：{state}｜取自《{archive}》末的档案", {
+                    title: asOf.currentTitle,
+                    state: asOf.state.text,
+                    archive: asOf.state.chapterTitle,
+                  })
+                : tr("本章（{title}）提示词里没有他的状态：本章之前的档案没记到他，角色卡上的这一句不会顶上去{extra}", {
+                    title: asOf.currentTitle,
+                    extra: asOf.hasArchives ? "" : tr("（这本书还没有任何档案，提示词会暂时沿用角色卡）"),
+                  })}
+            </p>
+          ) : null}
           <AiTextField
             ai={false}
-            label="当前状态"
+            label={tr("全书最新状态")}
             field="角色当前状态"
             feature="character-card"
             novelId={novelId}
@@ -721,6 +866,19 @@ export function CharacterEditor({
         loading={deleting}
         onConfirm={() => void remove()}
         onClose={() => setConfirmDeleteOpen(false)}
+      />
+
+      <SpeechBackfillDialog
+        open={speechBackfillOpen}
+        character={source}
+        onClose={() => setSpeechBackfillOpen(false)}
+        onApply={(profile) =>
+          update("speechProfile", {
+            ...draft.speechProfile,
+            ...profile,
+            catchphrases: profile.catchphrases ?? draft.speechProfile.catchphrases,
+          })
+        }
       />
     </>
   );

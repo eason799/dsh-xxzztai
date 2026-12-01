@@ -21,6 +21,7 @@ import { SelectionToolbar } from "./SelectionToolbar";
 import { FindReplaceBar } from "./FindReplaceBar";
 import { FindHighlight, revealProsePosition } from "@/lib/editor/find-highlight";
 import { InactiveSelection } from "@/lib/editor/inactive-selection";
+import { IllustrationImage } from "@/lib/editor/illustration-node";
 import { isHistoryTransaction } from "@tiptap/pm/history";
 import { FormatToolbar } from "./FormatToolbar";
 import { AgentReview } from "./AgentReview";
@@ -188,6 +189,26 @@ export function EditorCanvas(props: EditorCanvasProps) {
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const [paragraphCount, setParagraphCount] = React.useState(0);
 
+  /**
+   * 进审阅前的滚动位置。审阅面是另一套 DOM，退出时必须把作者送回原处——
+   * 「看完改动找不到自己写到哪」比看不到上下文更劝退。
+   *
+   * 必须在**渲染期**取，不能放 effect 里：审阅面挂载时自己的 layout effect 会先
+   * 滚到第一处改动，等父组件的 effect 跑起来，scrollTop 已经被改过了。
+   */
+  const reviewSavedScroll = React.useRef<number | null>(null);
+  const reviewWasPending = React.useRef(false);
+  if (pendingReview !== reviewWasPending.current) {
+    if (pendingReview) reviewSavedScroll.current = scrollRef.current?.scrollTop ?? null;
+    reviewWasPending.current = pendingReview;
+  }
+  React.useEffect(() => {
+    if (pendingReview || reviewSavedScroll.current === null) return;
+    const top = reviewSavedScroll.current;
+    reviewSavedScroll.current = null;
+    if (scrollRef.current) scrollRef.current.scrollTop = top;
+  }, [pendingReview]);
+
   /** 查找替换浮条 */
   const [findOpen, setFindOpen] = React.useState(false);
   const [findRequest, setFindRequest] = React.useState(0);
@@ -203,6 +224,7 @@ export function EditorCanvas(props: EditorCanvasProps) {
       Highlight.configure({ multicolor: false }),
       FindHighlight,
       InactiveSelection,
+      IllustrationImage,
       CharacterCount,
     ],
     [tr],
@@ -420,7 +442,7 @@ export function EditorCanvas(props: EditorCanvasProps) {
         >
           <input
             value={title}
-            disabled={pendingReview}
+            readOnly={pendingReview}
             onChange={(event) => onTitleChange(event.target.value)}
             placeholder={tr("未命名章节")}
             aria-label={tr("章节标题")}

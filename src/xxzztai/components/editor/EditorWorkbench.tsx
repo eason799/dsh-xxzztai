@@ -7,13 +7,14 @@ import type { Editor } from "@tiptap/react";
 import { Feather, Plus } from "lucide-react";
 import { Button, ConfirmDialog, EmptyState, Sheet, useToast } from "@/components/ui/kit";
 import { AiTaskBar } from "@/components/ai/AiTaskBar";
-import { ApiError, apiGet, apiPatch, apiPost, notifyDataChanged, useApi, useDataChanged } from "@/lib/client/api";
+import { ApiError, apiGet, apiPatch, apiPost, apiUrl, notifyDataChanged, useApi, useDataChanged } from "@/lib/client/api";
 import { EditorBridgeProvider } from "@/lib/editor/bridge";
 import { HAND_OFF_EVENT } from "@/lib/editor/hand-off";
 import { emitFocusAi } from "@/lib/editor/events";
 import { isSaveShortcut, navigateAfterSaving, useEditorSaveGuard } from "@/lib/editor/navigation";
 import { toOne } from "@/lib/editor/normalize";
 import { readEditorLayoutSettings } from "@/lib/editor/settings";
+import { predictLayout } from "@/lib/editor/layout-metrics";
 import { findChapter, findVolumeOfChapter, flattenChapters } from "@/lib/editor/types";
 import type { ChapterVersionSummary } from "@/lib/chapter-version";
 import type { ChapterPatch, SelectionInfo } from "@/lib/editor/types";
@@ -35,11 +36,12 @@ import {
   autoReviewChange,
   reviewKey,
   chapterReviewSections,
+  reviewUnits,
   updateAgentReview,
   type AgentReviewState,
 } from "@/lib/editor/agent-review";
 import { AGENT_REVIEW_READY, AGENT_UPDATED, isAgentCommitting } from "@/lib/ai/agent/client";
-import type { AgentRun } from "@/lib/ai/agent/types";
+import { isChapterOperation, type AgentRun } from "@/lib/ai/agent/types";
 import { EditorCanvas, type ChapterEditorPosition } from "./EditorCanvas";
 import { EditorHeader, type EditorTheme } from "./EditorHeader";
 import { EditorRightRail } from "./EditorRightRail";
@@ -54,6 +56,16 @@ const seenReviewKeys = new Set<string>();
 interface EditorWorkbenchProps {
   novelId: string;
   initialChapterId?: string | null;
+}
+
+/** 一处待审的正文候选：只用于提示与计数，不含任何导航副作用。 */
+interface PendingChapterChange {
+  run: AgentRun;
+  changeId: string;
+  chapterId: string;
+  chapterTitle: string;
+  /** 正文改动处数（diff 单元），不是章节数 */
+  count: number;
 }
 
 /**
@@ -88,16 +100,16 @@ export function EditorWorkbench({ novelId, initialChapterId = null }: EditorWork
   const [mountedEditor, setMountedEditor] = React.useState<{ instance: Editor; chapterId: string } | null>(null);
 
   /* ---------------- 响应式断点 ----------------
+   * 判据是「正文可用宽」，不是「面板宽」：1024 左右并排时正文只剩 345px（≈15 字/行），
+   * 面板够宽不等于写得下去。所以先按当前栏宽预估并排后的正文宽，够 560 才允许内联，
+   * 阈值于是自然落成「左开 1240 / 左收 910」（右栏按 0.38 收缩，所以比固定宽度时更早放行）。
    * ≥768：左栏内联（可拖宽/折叠）；<768：左栏改为 header 按钮唤起的抽屉
-   * ≥1024：AI 面板内联；<1024：AI 面板改为抽屉，不挤压正文
    */
   const panelWidth = useXxzztaiPanelBounds()?.width ?? 0;
   const isDesktop = panelWidth >= 768;
-  const isWide = panelWidth >= 1024;
   const [drawerLeftOpen, setDrawerLeftOpen] = React.useState(false);
   const [drawerRightOpen, setDrawerRightOpen] = React.useState(false);
   const rightDrawerRef = React.useRef<HTMLElement>(null);
-  const { present: rightDrawerPresent, ...rightDrawerMotion } = useOverlayMotion(!isWide && drawerRightOpen, rightDrawerRef);
   const [historyChapterId, setHistoryChapterId] = React.useState<string | null>(null);
   /** ⌘K 命令面板 */
   const [paletteOpen, setPaletteOpen] = React.useState(false);
@@ -255,21 +267,30 @@ export function EditorWorkbench({ novelId, initialChapterId = null }: EditorWork
       if (title !== undefined && !trimmedTitle) throw new Error(tr("章节标题不能为空，请填写标题后保存。"));
       const safePatch: ChapterPatch = trimmedTitle === undefined ? rest : { ...rest, title: trimmedTitle };
       const url = `/api/chapters/${id}`;
-      const updated = await saveGuard.runExclusive(id, async () => {
+      const updated = await saveGuard.runExclusive<Chapter & { archiveJob?: string }>(id, async () => {
         try {
-          return await apiPatch<Chapter>(url, { ...safePatch, expectedUpdatedAt });
+          return await apiPatch<Chapter & { archiveJob?: string }>(url, { ...safePatch, expectedUpdatedAt });
         } catch (error) {
           if (!(error instanceof ApiError) || error.status !== 409 || !baseline) throw error;
           const latest = await apiGet<Chapter>(url);
           // A directory move can change the timestamp without changing the draft.
           if (!sameChapterDraft(baseline, { ...latest, chapterId: latest.id })) throw error;
-          return apiPatch<Chapter>(url, { ...safePatch, expectedUpdatedAt: latest.updatedAt });
+          return apiPatch<Chapter & { archiveJob?: string }>(url, { ...safePatch, expectedUpdatedAt: latest.updatedAt });
         }
       });
-      actions.patchChapterLocal(id, updated);
-      return updated;
+      const { archiveJob, ...chapter } = updated;
+      actions.patchChapterLocal(id, chapter as Chapter);
+      // 定稿时后端会把档案抽取排进队列（P0-3）；告诉作者一次，之后由档案队列条与体检条跟进。
+      if (archiveJob) {
+        toast({
+          title: tr("已定稿，档案已入队"),
+          description: tr("第 {title} 章会后台抽取档案，完成后在档案页可见。", { title: chapter.title }),
+          tone: "success",
+        });
+      }
+      return chapter as Chapter;
     },
-    [actions, saveGuard, tr],
+    [actions, saveGuard, toast, tr],
   );
 
   const {
@@ -409,6 +430,46 @@ export function EditorWorkbench({ novelId, initialChapterId = null }: EditorWork
   const handleEditorReady = React.useCallback((instance: Editor | null, id: string | null) => {
     setMountedEditor(current => instance && id ? { instance, chapterId: id } : current?.chapterId === id ? null : current);
   }, []);
+
+  /** 配图自动插入：只认当前章已挂载的编辑器，插到选中段落所在顶层块之后。 */
+  const insertIllustration = React.useCallback((item: { id: string; url: string }): boolean => {
+    const mounted = mountedEditor;
+    if (!mounted || mounted.chapterId !== chapterId || mounted.instance.isDestroyed) return false;
+    const instance = mounted.instance;
+    try {
+      const selection = instance.state.selection;
+      const $to = instance.state.doc.resolve(selection.to);
+      // depth 1 是正文顶层块（段落 / 列表 / 引用）；插在它后面，不要把 img 塞进段内。
+      const pos = $to.depth >= 1 ? $to.after(1) : instance.state.doc.content.size;
+      return instance.chain().focus().insertContentAt(Math.min(pos, instance.state.doc.content.size), {
+        type: "illustrationImage",
+        attrs: {
+          src: apiUrl(item.url),
+          alt: "AI 配图",
+          illustrationId: item.id,
+        },
+      }).run();
+    } catch {
+      return false;
+    }
+  }, [mountedEditor, chapterId]);
+
+  /** 删除插图记录后清掉正文里的引用，避免留下破图。 */
+  const removeIllustrationFromText = React.useCallback((illustrationId: string): number => {
+    const mounted = mountedEditor;
+    if (!mounted || mounted.chapterId !== chapterId || mounted.instance.isDestroyed) return 0;
+    const instance = mounted.instance;
+    const positions: number[] = [];
+    instance.state.doc.descendants((node, pos) => {
+      if (node.type.name === "illustrationImage" && node.attrs.illustrationId === illustrationId) positions.push(pos);
+    });
+    if (positions.length === 0) return 0;
+    const tr = instance.state.tr;
+    // 从后往前删，避免前面的删除把后面的位置推偏。
+    for (const pos of positions.sort((a, b) => b - a)) tr.delete(pos, pos + 1);
+    instance.view.dispatch(tr);
+    return positions.length;
+  }, [mountedEditor, chapterId]);
   const rawBridge = useEditorBridgeValue(editor);
   React.useEffect(() => setHistoryChapterId(null), [chapterId]);
   const syncSavedChapter = React.useCallback((saved: Chapter) => {
@@ -450,6 +511,40 @@ export function EditorWorkbench({ novelId, initialChapterId = null }: EditorWork
   }, []);
   /** 自动打开的请求在途标记，避免同一批事件重复拉取。 */
   const openingReviewRef = React.useRef(false);
+  /**
+   * 后台改完、还没审的正文候选（按章聚合）。作者在别的章写字时，这些只用来挂提示与计数，
+   * 绝不 setChapterId —— AI 在后台改第 3 章，不该把正在写第 7 章的人搬走。
+   */
+  const [pendingOpens, setPendingOpens] = React.useState<PendingChapterChange[]>([]);
+  const pendingByRun = React.useRef(new Map<string, PendingChapterChange[]>());
+  /** 待审清单的指纹：流式运行时会连续广播，清单没变就不必重渲染整页 */
+  const pendingSignature = React.useRef("");
+  /** 作者为审阅离开的那一章；退出审阅时回到这里（滚动位置由 chapterPositions 还原） */
+  const returnChapterRef = React.useRef<string | null>(null);
+  /** 作者点过「稍后」的候选不再自动提醒；header 与目录标记仍是手动入口 */
+  const dismissedNoticeRef = React.useRef(new Set<string>());
+  /** 把某次 run 的待审正文候选并回全局计数（同 run 覆盖、跨 run 累加） */
+  const syncPending = React.useCallback((value: AgentRun) => {
+    const list: PendingChapterChange[] = [];
+    for (const item of value.changes) {
+      if (item.kind !== "chapter" || isChapterOperation(item) || item.state !== "pending") continue;
+      const section = chapterReviewSections(item)[0];
+      if (!section?.chapterId) continue;
+      list.push({
+        run: value,
+        changeId: item.id,
+        chapterId: section.chapterId,
+        chapterTitle: section.title,
+        count: reviewUnits(section.before, section.after).length,
+      });
+    }
+    pendingByRun.current.set(value.id, list);
+    const next = Array.from(pendingByRun.current.values()).flat();
+    const signature = next.map((item) => `${item.run.id}:${item.changeId}:${item.count}:${item.chapterTitle}`).join("|");
+    if (signature === pendingSignature.current) return;
+    pendingSignature.current = signature;
+    setPendingOpens(next);
+  }, []);
   const novelIdRef = React.useRef(novelId);
   novelIdRef.current = novelId;
 
@@ -480,7 +575,23 @@ export function EditorWorkbench({ novelId, initialChapterId = null }: EditorWork
   const openReviewRef = React.useRef(openReview);
   React.useEffect(() => { openReviewRef.current = openReview; });
 
-  const closeReview = React.useCallback(() => setReview(null), [setReview]);
+  const closeReview = React.useCallback(() => {
+    const current = reviewRef.current;
+    setReview(null);
+    const back = returnChapterRef.current;
+    returnChapterRef.current = null;
+    if (!current || !back) return;
+    const change = current.run.changes.find((item) => item.id === current.changeId);
+    const target = change ? chapterReviewSections(change)[0]?.chapterId : null;
+    // 只在「作者还停在审阅那一章」时回原位；中途自己切章，说明他已经改了主意
+    if (target && target === currentChapterRef.current && back !== target) {
+      // 先落盘再换章：换章会重建编辑器，未保存的编辑会跟着丢
+      void flush().then(() => {
+        setChapterId(back);
+        syncChapterRoute(back);
+      }).catch(() => {});
+    }
+  }, [setReview, setChapterId, syncChapterRoute, flush]);
 
   React.useEffect(() => {
     const open = (event: Event) => {
@@ -528,22 +639,25 @@ export function EditorWorkbench({ novelId, initialChapterId = null }: EditorWork
     };
   }, [novelId, flush, setChapterId, actions, setReview, setTab, setLeftOpen, isDesktop, syncChapterRoute]);
 
-  // 助手一改完正文（任务进入 ready 且有待确认正文候选），直接把内联 diff 打开在写作区，
-  // 不再要求作者先点卡片里的「在正文中审阅改动」。已关闭/已打开过的改动不会重复弹出。
+  // 助手一改完正文（任务进入 ready 且有待确认正文候选）：
+  // 作者正好停在那一章 → 直接内联打开；作者在别的章写字 → 只挂一条非模态提示，绝不换章。
   React.useEffect(() => {
     const updated = (event: Event) => {
       const nextRun = (event as CustomEvent<AgentRun>).detail;
+      if (nextRun.novelId === novelIdRef.current) syncPending(nextRun);
       // Applying from either the card or inline review must leave the author in the editable chapter.
       const next = updateAgentReview(reviewRef.current, nextRun);
       if (next !== reviewRef.current) setReview(next);
     };
     const ready = (event: Event) => {
       const nextRun = (event as CustomEvent<AgentRun>).detail;
-      if (nextRun.status !== "ready" || nextRun.novelId !== novelIdRef.current) return;
-      // 不抢占已经打开的内联审阅，也不在别的作品里弹窗。
-      if (reviewRef.current || openingReviewRef.current) return;
+      if (nextRun.novelId !== novelIdRef.current) return;
+      syncPending(nextRun);
+      if (nextRun.status !== "ready" || reviewRef.current || openingReviewRef.current) return;
       const change = autoReviewChange(nextRun, seenReviewKeys, currentChapterRef.current);
       if (!change) return;
+      const target = chapterReviewSections(change)[0]?.chapterId;
+      if (!target || target !== currentChapterRef.current) return;
       openingReviewRef.current = true;
       void openReviewRef.current(nextRun, change.id, true)
         .catch(() => {})
@@ -555,7 +669,7 @@ export function EditorWorkbench({ novelId, initialChapterId = null }: EditorWork
       window.removeEventListener(AGENT_UPDATED, updated);
       window.removeEventListener(AGENT_REVIEW_READY, ready);
     };
-  }, [setReview]);
+  }, [setReview, syncPending]);
 
   // 审阅绑定章节：切到别的章节就收起，避免旧稿 diff 盖住当前正文。
   React.useEffect(() => {
@@ -588,6 +702,16 @@ export function EditorWorkbench({ novelId, initialChapterId = null }: EditorWork
 
   const leftPanel = useResizePanel(288, { min: 240, max: 320, side: "left" });
   const rightPanel = useResizePanel(384, { min: 320, max: 480, side: "right" });
+
+  /**
+   * 正文可用宽预估，与下面的实际布局同源（两处都读这几个值，不再各算一遍）。
+   * 560 是「一屏能写」的下限，判据写在 lib/editor/layout-metrics.ts 里。
+   */
+  const layout = predictLayout(panelWidth, leftPanel.width, rightPanel.width, isDesktop && leftOpen && !immersive);
+  const leftPanelWidth = layout.leftWidth;
+  const leftInlineVisible = layout.leftInlineWidth > 0;
+  const isWide = layout.inlineRight;
+  const { present: rightDrawerPresent, ...rightDrawerMotion } = useOverlayMotion(!isWide && drawerRightOpen, rightDrawerRef);
 
   /** 左栏：桌面折叠/展开内联栏；窄屏切换抽屉 */
   const toggleLeft = React.useCallback(() => {
@@ -763,6 +887,24 @@ export function EditorWorkbench({ novelId, initialChapterId = null }: EditorWork
     };
   }, [isWide, openLeftTab]);
 
+  /* ---------------- 后台待审：只提示，不换章 ---------------- */
+
+  const [, bumpDismiss] = React.useReducer((n: number) => n + 1, 0);
+  /** 当前章以外最靠前的一条待审：只在提示条里露一次，不抢焦点、不换章 */
+  const notice = pendingOpens.find((item) =>
+    item.chapterId !== chapterId && !dismissedNoticeRef.current.has(reviewKey(item.run.id, item.changeId))) ?? null;
+  const pendingChapterCounts = React.useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const item of pendingOpens) counts[item.chapterId] = (counts[item.chapterId] ?? 0) + item.count;
+    return counts;
+  }, [pendingOpens]);
+  const pendingReviewTotal = pendingOpens.reduce((sum, item) => sum + item.count, 0);
+  const openPendingChange = (item: PendingChapterChange) => {
+    dismissedNoticeRef.current.delete(reviewKey(item.run.id, item.changeId));
+    if (item.chapterId !== currentChapterRef.current) returnChapterRef.current = currentChapterRef.current;
+    void openReview(item.run, item.changeId, false).catch(() => {});
+  };
+
   /* ---------------- 渲染 ---------------- */
 
   if (loading && !tree) return <EditorLoading />;
@@ -774,7 +916,6 @@ export function EditorWorkbench({ novelId, initialChapterId = null }: EditorWork
   const status = activeDraft?.status ?? chapter?.status ?? "draft";
 
   /* 内联栏只在对应断点渲染；窄屏一律走抽屉，避免挤压正文 */
-  const leftInlineVisible = isDesktop && leftOpen && !immersive;
   const showRightInline = isWide && rightOpen;
 
   /** 打开目录（桌面展开内联栏 / 窄屏打开抽屉），并切到目录页签 */
@@ -828,8 +969,29 @@ export function EditorWorkbench({ novelId, initialChapterId = null }: EditorWork
             nextChapterTitle={nextChapter?.title ?? null}
             onPrevChapter={prevChapter ? () => selectChapter(prevChapter.id) : undefined}
             onNextChapter={nextChapter ? () => selectChapter(nextChapter.id) : undefined}
+            pendingReviewCount={pendingReviewTotal}
+            onOpenPendingReview={() => { const first = pendingOpens[0]; if (first) openPendingChange(first); }}
           />
         )}
+
+        {/* 后台改完但作者在别的章：一条非模态提示，不换章、不抢焦点 */}
+        {notice && !immersive ? (
+          <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-accent/20 bg-accent-soft px-3 py-1.5 text-[12px] text-ink">
+            <p className="min-w-0 flex-1 truncate">
+              {tr("「{title}」的 {n} 处改动已生成，你还在写当前章。", { title: notice.chapterTitle, n: notice.count })}
+            </p>
+            <Button size="sm" variant="secondary" className="h-7 shrink-0 px-2 text-[11px]" onClick={() => openPendingChange(notice)}>
+              {tr("去审阅")}
+            </Button>
+            <button
+              type="button"
+              className="shrink-0 rounded px-1 text-[11px] text-ink-3 transition-colors duration-150 hover:text-ink"
+              onClick={() => { dismissedNoticeRef.current.add(reviewKey(notice.run.id, notice.changeId)); bumpDismiss(); }}
+            >
+              {tr("稍后")}
+            </button>
+          </div>
+        ) : null}
 
         <div className="relative flex min-h-0 flex-1">
           {/* 左栏：目录 / 章纲 / 设定 / 档案（仅 ≥768 内联）。
@@ -837,7 +999,7 @@ export function EditorWorkbench({ novelId, initialChapterId = null }: EditorWork
           {isDesktop ? (
             <>
               <aside
-                style={{ width: Math.min(leftPanel.width, panelWidth * 0.28) }}
+                style={{ width: leftPanelWidth }}
                 className={cn("min-h-0 shrink-0 overflow-hidden", leftInlineVisible ? "flex" : "hidden")}
                 aria-label={tr("目录、章纲、设定与档案")}
                 aria-hidden={leftInlineVisible ? undefined : true}
@@ -852,6 +1014,7 @@ export function EditorWorkbench({ novelId, initialChapterId = null }: EditorWork
                   onTabChange={setTab}
                   actions={directoryActions}
                   onSelectChapter={selectChapter}
+                  pendingCounts={pendingChapterCounts}
                 />
               </aside>
               {leftInlineVisible ? (
@@ -980,20 +1143,17 @@ export function EditorWorkbench({ novelId, initialChapterId = null }: EditorWork
             )}
           </main>
 
-          {/* 右栏：AI 协作（仅 ≥1024 内联，窄屏走抽屉） */}
+          {/* 右栏：AI 协作。正文够宽才内联；不够则与正文并排，宽度取一半，绝不盖住正文 */}
           {showRightInline ? <div role="separator" aria-orientation="vertical" aria-label={tr("拖拽调整右栏宽度")} onPointerDown={rightPanel.onPointerDown} className="w-1 shrink-0 cursor-col-resize border-l border-line bg-surface-2/40 hover:bg-accent-soft" /> : null}
-          {!isWide && rightDrawerPresent ? <button type="button" {...rightDrawerMotion} aria-label={tr("关闭助手遮罩")} className="xz-backdrop-motion absolute inset-0 z-40 bg-black/30" onClick={()=>setDrawerRightOpen(false)} /> : null}
           {/* Keep one panel mounted across collapse, immersion and responsive layouts. */}
           <aside
             ref={rightDrawerRef}
             {...(!isWide ? rightDrawerMotion : {})}
-            style={{ width: isWide ? Math.min(rightPanel.width, panelWidth * 0.38) : 440, maxWidth: "100%" }}
-            className={cn("min-h-0 min-w-0 shrink-0 overflow-hidden bg-surface", isWide ? (showRightInline ? "flex" : "hidden") : (rightDrawerPresent ? "xz-drawer-motion absolute inset-y-0 right-0 z-50 flex shadow-float" : "hidden"))}
+            style={{ width: isWide ? layout.rightWidth : Math.min(440, panelWidth * 0.5), maxWidth: "100%" }}
+            className={cn("min-h-0 min-w-0 shrink-0 overflow-hidden bg-surface", isWide ? (showRightInline ? "flex" : "hidden") : (rightDrawerPresent ? "xz-drawer-motion relative z-30 flex border-l border-line shadow-float" : "hidden"))}
             aria-label={tr("AI 协作面板")}
-            role={!isWide&&drawerRightOpen?"dialog":undefined}
-            aria-modal={!isWide&&drawerRightOpen?true:undefined}
           >
-            <EditorRightRail novelId={novelId} chapterId={chapterMeta?.id??null} chapterTitle={chapter ? title : chapterMeta?.title ?? null} onClose={()=>isWide?setRightOpen(false):setDrawerRightOpen(false)}/>
+            <EditorRightRail novelId={novelId} chapterId={chapterMeta?.id??null} chapterTitle={chapter ? title : chapterMeta?.title ?? null} selectionText={selection.empty ? undefined : selection.text} autoInsertIllustration={settings?.image?.autoInsert ?? false} imageReady={Boolean(settings?.image?.apiKey)} onInsertIllustration={insertIllustration} onRemoveIllustrationFromText={removeIllustrationFromText} onOpenChapter={(id)=>setChapterId(id)} onClose={()=>isWide?setRightOpen(false):setDrawerRightOpen(false)}/>
           </aside>
         </div>
 

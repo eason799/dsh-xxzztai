@@ -5,9 +5,9 @@ Everything the Xxzztai plugin can do, by area. The interface follows the Harness
 ## 1. Shelf
 
 - Novel cards: cover color (eight presets), status (draft / serializing / finished), genre, volume and chapter counts, word count, last updated.
-- New book: title, genre, one-line pitch, cover color, synopsis, optional first volume.
+- New book: title, genre, one-line pitch, cover color, synopsis, optional word goal, optional first volume.
 - Search (title / synopsis), filter by genre, sort by recent update or word count.
-- "Sample book" creates a demo manuscript for trying the UI.
+- "Sample book" creates the full "雾港无灯" manuscript (4 volumes, 57 chapters, about 50k Chinese characters) for trying the UI.
 - Card menu: rename, change status, copy synopsis, delete (with confirmation).
 
 ## 2. Novel overview
@@ -24,10 +24,10 @@ Everything the Xxzztai plugin can do, by area. The interface follows the Harness
 
 Three columns:
 
-- **Left rail**: outline (volume / chapter tree), chapter blueprints, notes (characters / places / world / foreshadowing), archives. On narrow panels, the left rail opens as a drawer. Floating blueprint, note, and archive windows stay available when switching left-rail tabs, so you can reference them as you write. Drag the title bar to move the window or its lower-right corner to resize it. You can also enlarge, restore, or minimize it. Long text expands in place for reading and editing.
+- **Left rail**: outline (volume / chapter tree), chapter blueprints, notes (characters / places / world / foreshadowing), archives. The contents pane searches chapter titles; while a search is active, dragging and move up/down are disabled because the filtered row numbers are not the real order. On narrow panels, the left rail opens as a drawer. Floating blueprint, note, and archive windows stay available when switching left-rail tabs, so you can reference them as you write. Drag the title bar to move the window or its lower-right corner to resize it. You can also enlarge, restore, or minimize it. Long text expands in place for reading and editing.
 - **Card order**: drag the handle on the right, or focus the handle and press Up or Down. Each book saves the order of cards with the same group and parent. Children move with their parent. Clear the search to reorder cards.
 - **Middle**: prose editor (Tiptap). Toolbar has undo/redo, heading levels, bold / italic / underline / strike, quote, lists, divider, a formatting toolbar and an AI menu.
-- **Right**: AI assistant panel (section 6).
+- **Right**: four collapsible chapter panels — chapter ledger, cognition/memory candidates, chapter rhythm, chapter illustrations — with the AI assistant panel below (section 6). The four chapter panels share one accordion: only one is open at a time, and the open area is capped at about 30% of the viewport height so the AI panel keeps its room.
 
 Writing features:
 
@@ -42,6 +42,17 @@ Writing features:
 - Menus, dialogs, and narrow-window drawers use brief opening and closing transitions. Turn off interface motion in the editor settings or reduce motion in your system settings.
 - Returning to a chapter in the workbench restores its caret and scroll position. Switching chapters starts a fresh undo history.
 
+### Illustrations on demand
+
+- **Entry**: **Chapter illustrations** in the right rail. Select a passage in the prose (at least 12 characters), then click **Generate for the selection**. It never batch-illustrates a chapter, and one chapter can hold several images.
+- **One image per request**, taking 10–30 seconds. On failure the panel shows the provider's own message.
+- **Nothing is written into the text by default**: results stay in the list until you click **Insert into text** under a thumbnail. Turn on **Insert after the selected passage automatically** in Settings → Image generation to insert on success (`Ctrl+Z` undoes it in the text).
+- **Aspect ratio**: Settings → Image generation offers square (1024×1024), landscape (1536×1024) and wide (1792×1024). The ratio also adds a composition line to the prompt. If the provider rejects a size, its own message comes back to the panel instead of a silent square fallback.
+- **Style**: the **default style** in Settings → Image generation is a prompt suffix appended to every image request. To give one book its own look, fill in **Illustration style for this book** under **Edit book details**; leave it blank to inherit the default.
+- **No API key**: the panel shows **Set up image generation** instead of a button bound to fail.
+- **Logged calls**: successes, provider errors and save failures all go into the call log (failures are there for diagnosis); "Illustrations: x today · y total" in Settings → Context & usage counts **successful images** only. Billing is still per image and not part of the spend estimate.
+- **Backups exclude images**: JSON backups contain text, notes and settings only; use **Export with illustrations (ZIP)** (section 5) to take the picture files along.
+
 ## 4. Notes
 
 - **Outline**: book outline, volume outlines, chapter blueprints (goal, conflict, emotional arc, scene beats, plot points, hooks, target words, suspense level, and twist level).
@@ -50,7 +61,7 @@ Writing features:
 - **Place cards**: name, aliases, type, parent place, sensory details, and layout. Browse by hierarchy and set AI visibility and reveal chapters.
 - **World settings**: name, category, importance, description, related characters, reveal chapter, AI visibility.
 - **Foreshadowing**: content, planted chapter, payoff chapter, status, importance.
-- **Story archive**: chapter summary, character states, setting changes, ledger, timeline, unresolved conflicts; marked stale after prose edits, manual corrections are kept on re-extraction.
+- **Story archive**: chapter summary, character states, setting changes, ledger, timeline, unresolved conflicts; character states and setting changes each carry a **basis** (text fact / author setting / unconfirmed guess / plan). Guesses and plans stay out of L0 hard contracts and are injected with "(guess, unverified)" or "(plan, not yet happened)", so they are never read as things that already happened. Marked stale after prose edits, manual corrections are kept on re-extraction.
 - **Timeline and grid world snapshots**: place chapters on story days (start day plus span); **Place in order** packs them from day 0, one chapter per snapshot interval, keeping spans you set. The dialog also sets the interval and story day 0. Snapshots fill grid point by grid point up to the end of the story, each recording the world, characters, factions, relations, items and events; a cell with no written chapters carries the previous snapshot over (marked "Carried over") instead of inventing one, and chapter boundaries are added as events even when the model omits them. Drafting uses the snapshot in effect before the chapter; **World snapshot** can be switched off in Settings. Deleting one day or clearing all snapshots is available.
 - **Visibility rules**: notes stay hidden from the AI before their reveal chapter; turning off "AI visibility" hides them even from explicit `@` references.
 - **Emergence simulation**: the sidebar's **Simulate** tab has five views — Simulate / Canon / Nodes / Cast / Axioms.
@@ -70,8 +81,8 @@ Writing features:
 ## 5. Import and export
 
 - **Import TXT**: detects headings such as "Chapter 12", "Chapter Twelve", "Chapter IV", "Volume Two: The Sea", "Prologue" and "Epilogue" (Chinese 第X章 / 卷 and `1、` numbering also work), previews the chapters, then writes them; about 2000 chapters per import.
-- **Export**: whole novel or a single chapter as Markdown / TXT.
-- **Export backup**: in Settings → Data, export one, several, or all books. Book backups include outlines, story notes and their order, archives, conversations, and pending changes. A full backup also includes global settings, presets, model service configuration, and writing statistics. Set a password to transfer API keys stored in Xxzztai.
+- **Export**: whole novel or a single chapter as Markdown / TXT; "Export ZIP with illustrations" packs the Markdown and an `images/` folder with relative image links, so the pictures still open on another device.
+- **Export backup**: in Settings → Data, export one, several, or all books. Book backups include outlines, story notes and their order, archives, conversations, and pending changes. A full backup also includes global settings, presets, model service configuration, and writing statistics. Set a password to transfer API keys stored in Xxzztai. **Backups do not include image files** (illustrations live in the `illustrations/` folder next to the database); to take them along, click **Export with illustrations (ZIP)** in the same backup dialog.
 - **Import backup**: preview the file and select books to import as copies. A full backup can also replace your current library and settings. Xxzztai saves a database snapshot in the data folder before replacing them.
 
 ## 6. AI assistant
@@ -123,7 +134,7 @@ When prose is selected, a revision replaces only the selected text in the curren
 - **Model services** syncs the DSH model catalog, groups default-model options by route, and lets you check your DeepSeek balance. LM Studio, vLLM, and llama.cpp connect through a [custom DSH model route](ai-and-cost.md).
 - **Prompt presets**: opens to custom presets. View or duplicate built-in templates and manage your own prompts for specific shortcuts and editor panels.
 - **Persona**: assistant identity and limits.
-- **AI & context**: context section toggles, context budget, max output, usage and cost (three unit prices, one-click official prices, daily and total stats), custom instructions.
+- **AI & context**: context section toggles, context budget, max output, usage and cost (three unit prices, one-click official prices, daily and total stats, **spend by stage**: planning / drafting / polishing / review / memory / entity sync / illustrations / chat, with tokens and cost per stage; if a usage row fails to log, the panel says the ledger may be undercounting), custom instructions.
 - **Editor**: font, size, line height, letter spacing, paragraph spacing, margins, max line width, live preview.
 - **Appearance**: theme (rice paper / night sail / follow system), autosave, typewriter mode, focus mode, autosave delay, daily word target.
 - **Data**: database path, open folder, copy path, export everything, import TXT, danger zone (regenerate sample novel).
@@ -143,7 +154,10 @@ When prose is selected, a revision replaces only the selected text in the curren
 
 ## 9. Known limits
 
-- Only DeepSeek official API and the DeepSeek service configured in Harness are supported; no third-party gateways.
+- Text models support the DeepSeek official API and the DeepSeek service configured in Harness; illustrations use a separate OpenAI-compatible image endpoint (Settings → Image generation, Agnes by default).
 - The offline demo model only produces template text and cannot really perform multi-step edits.
 - One AI task is capped at 12 decision rounds; very large multi-chapter tasks may need several runs.
 - Cost figures are estimates and may differ from the actual bill (cache hits, missing usage reports).
+- **Illustrations**: only square / landscape / wide, with no portrait or free ratio; prompt-only, with no character reference image, so the same character can look different across chapters.
+- **Image cost is not part of the Usage / cost amount**: that panel sums text tokens and counts images only; per-image billing is not estimated yet.
+- **Illustrations are not in JSON backups**: the files live in `illustrations/` next to the database — copy that folder or use **Export with illustrations (ZIP)**.

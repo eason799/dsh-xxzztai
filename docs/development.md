@@ -124,7 +124,7 @@ git push origin vX.Y.Z
 
 推送 `v*` 标签后，[发布工作流](../.github/workflows/release.yml) 会核对标签与包版本，只构建、测试并打包一次。同一个 `dsh-xxzztai.tgz` 随 GitHub Release 交付，也通过 npm Trusted Publishing 发布。稳定版发布到 npm 的 `latest`，预发布版发布到 `next`。版本号按需用 `patch` / `minor` / `major`。
 
-npm 的 Trusted Publisher 绑定 `xxzztai/dsh-xxzztai` 的 `release.yml`，并允许 `npm publish`。工作流使用 OIDC，无需仓库 Token。可在隔离 profile 安装产物验证新建作品、模型连接和 AI 审阅。
+npm 的 Trusted Publisher 绑定 `eason799/dsh-xxzztai` 的 `release.yml`，并允许 `npm publish`。工作流使用 OIDC，无需仓库 Token。可在隔离 profile 安装产物验证新建作品、模型连接和 AI 审阅。
 
 `dist/` 由构建生成，随安装包交付。开发者用本地链接调试。市场收录条目可使用 [market-entry.yml](market-entry.yml)，截图由 [screenshots.json](../screenshots.json) 提供，市场通过包清单的 `repository` 关联 npm。
 

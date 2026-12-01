@@ -39,6 +39,9 @@ The footer is **today's cumulative** tokens and cost, not one task. Open it for 
 **Estimate differs from the bill.**
 Estimates combine local unit prices with reported usage; cache hits, official price changes and missing usage reports all cause differences. The DeepSeek bill wins.
 
+**Does illustration spending show up under cost?**
+No. Usage / cost sums text tokens only; illustrations go through a separate image endpoint and are billed per image, which is not recorded yet. Check the image provider's console for that spending. Key, model and style live in Settings → Image generation.
+
 **Q: What is the default context budget? Can a long novel overflow it?**
 Unlimited by default — DeepSeek's window is 1,048,576 tokens, enough for the outline, notes and plenty of previous prose. To cap cost, choose 96k / 128k / 256k / 512k under Settings → AI & context. During a task, if context approaches the window, the oldest observations are dropped first; if it still overflows, you get an explicit context-overflow message with the required and available token counts instead of silent truncation.
 
@@ -57,7 +60,7 @@ Changes are candidates: keep paragraphs, then press **Confirm review**. Undecide
 Use **Undo this round** on the task card, or open **Change history** for earlier snapshots.
 
 **Can I delete the sample novel?**
-Yes, from the card menu. `Settings → Data` can regenerate sample content (overwrites sample novels with the same titles).
+Yes, from the card menu. `Settings → Data` regenerates sample content by its author marker, so your own books with the same title are left alone.
 
 **TXT import split chapters wrongly.**
 Import splits on lines like "Chapter 12", "Chapter Twelve", "Chapter IV", "Volume Two: The Sea", "Prologue" / "Epilogue" (and Chinese 第X章 / 卷 headings) and shows a preview first. Normalize the headings, or fix the chapter tree after import.
@@ -69,6 +72,9 @@ Import splits on lines like "Chapter 12", "Chapter Twelve", "Chapter IV", "Volum
 
 **Backup / moving machines.**
 Quit Harness, then copy the whole database directory. On the new machine keep the same path, or point `XXZZTAI_DB_PATH` at the copied file.
+
+**Why are illustrations missing from a full backup?**
+Image files are not in the database — they live in the `illustrations/` folder next to it, and the JSON backup only writes text, notes and settings. To take them along, click **Export with illustrations (ZIP)** in the backup dialog, or copy `illustrations/` while the app is stopped. Restoring a JSON backup does not bring images back.
 
 **Is anything uploaded?**
 No. Context is sent only when you send an AI request, to the DeepSeek service you selected; the plugin collects no telemetry.

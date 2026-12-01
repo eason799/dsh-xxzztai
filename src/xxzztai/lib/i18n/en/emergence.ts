@@ -42,15 +42,14 @@ export const emergence: Record<string, TranslateValue> = {
 
   // 推演视图
   "催化指令（可选）": "Catalyst (optional)",
-  "想往哪个方向引？如：让税关和纸船的线撞上。留空则完全放开。":
-    "Which direction to nudge? e.g. \"let the tax office collide with the paper boats.\" Leave empty to let the world run free.",
+  "想往哪个方向引？如：让何九爷的账和父亲的日志撞上。留空则完全放开。":
+    "Which direction to nudge? e.g. \"let Mr. He's ledger collide with the father's logbook.\" Leave empty to let the world run free.",
   "AI 只产出候选；是否纳入正典由你逐条裁决。": "The AI only produces candidates; you decide, one by one, what becomes canon.",
   "开始推演": "Run simulation",
   "已产出 {count} 条候选推演": { one: "{count} candidate produced", other: "{count} candidates produced" },
   "逐条裁决：采纳的会写入正典事件流。": "Adjudicate one by one: adopted candidates enter the canon event stream.",
   "推演失败": "Simulation failed",
   "裁决失败": "Couldn't record the decision",
-  "操作失败": "The operation failed",
   "排序失败": "Couldn't reorder",
   "还没有世界公理。先在「公理」页签登记几条，推演才有约束基座；没有公理时推演请求会被拒绝。":
     "No world axioms yet. Register a few under \"Axioms\" first — simulation needs a constraint base; without axioms the request is refused.",
@@ -78,8 +77,8 @@ export const emergence: Record<string, TranslateValue> = {
   "改变了什么资源、关系、认知、势力格局": "What resources, relationships, knowledge, or power balances changed",
   "连锁后果": "Chain consequences",
   "每行一条，可留空": "One per line; optional",
-  "如：渡口出现第二只自取纸船": "e.g. a second self-landing paper boat appears at the ferry",
-  "周晚、小满": "Zhou Wan, Xiao Man",
+  "如：灯塔里出现第二只铃": "e.g. a second bell appears in the lighthouse",
+  "沈砚、阿绫": "Shen Yan, A Ling",
   "已登记正典事件": "Canon event logged",
   "事件已更新": "Event updated",
   "正典事件已删除": "Canon event deleted",
@@ -101,7 +100,7 @@ export const emergence: Record<string, TranslateValue> = {
   "公理标题": "Axiom title",
   "公理内容": "Axiom body",
   "违反它会怎样？谁在维护它？边界在哪里？": "What happens if it's broken? Who upholds it? Where are its edges?",
-  "如：潮信必须在涨潮前送达": "e.g. a tide-letter must be delivered before high tide",
+  "如：九号那夜的灯是被人熄的": "e.g. the light on boat nine was put out on purpose",
   "已登记公理": "Axiom registered",
   "公理已更新": "Axiom updated",
   "公理已删除": "Axiom deleted",
@@ -125,7 +124,7 @@ export const emergence: Record<string, TranslateValue> = {
     "Invalid write-back list: every entry needs a character name and at least one of state, knowledge, or memory.",
   "父事件不存在或不属于该作品": "The parent event doesn't exist or belongs to another book",
   "父事件不存在、不属于该作品，或指向了自己": "The parent event doesn't exist, belongs to another book, or points at itself",
-  "章节不存在或不属于该作品": "The chapter doesn't exist or belongs to another book",
+  "章节不存在或不属于该作品": "Chapter not found in this book",
   "推演不存在或不属于该作品": "The simulation doesn't exist or belongs to another book",
   "事件不存在": "Event not found",
   "事件标题不能为空": "Event title cannot be empty",

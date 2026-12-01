@@ -2,6 +2,7 @@ import { z } from "zod"
 import * as repo from "@/lib/repo"
 import { extractJson } from "@/lib/ai/prompts"
 import { stripHtml, uid } from "@/lib/ui/cn"
+import { containsQuote } from "../quote"
 import { materialResultSchema, MATERIAL_PROMPT, prepareMaterial, type ExistingMaterial, type MaterialSource } from "./materials"
 import { propose, readEntity, supersedeRun, validateLinks } from "./store"
 import { sameFields } from "./schema"
@@ -15,7 +16,13 @@ import type { Workspace } from "./workspace"
 const normalize = (name: string) => name.normalize("NFKC").trim().toLowerCase()
 const titleOf = (fields: Fields) => String(fields.name ?? fields.title ?? "")
 
-export function stageFields(input: z.infer<typeof itemSchema>, reason: string, run: AgentRun, workspace: Workspace, prior?: AgentRun) {
+export interface StagedFieldsResult {
+  change: ReturnType<typeof propose>
+  /** 逐字校验失败被丢弃的引文原文（不拒整卡，只丢证据，见回执提示） */
+  ignoredQuotes: string[]
+}
+
+export function stageFields(input: z.infer<typeof itemSchema>, reason: string, run: AgentRun, workspace: Workspace, prior?: AgentRun): StagedFieldsResult {
   const { kind, id, fields } = input
   const key = `${kind}:${id}`
   workspace.permitted(kind, id)
@@ -39,15 +46,26 @@ export function stageFields(input: z.infer<typeof itemSchema>, reason: string, r
     if (!stripHtml(source)) throw new Error("当前章节还没有可用于整理章纲的正文")
   }
   validateLinks(kind, fields, run.novelId, actualId)
-  const cited = "evidence" in input ? input.evidence?.map(citation => {
-    const source = workspace.observed.get(`chapter:${citation.sourceId}`)
-    if (!source || !Object.hasOwn(fields, citation.field) || !stripHtml(String(source.content ?? "")).includes(citation.quote)) {
-      throw new Error("引用必须来自已读取正文，并支持本次更新的字段")
+  // 引文逐字校验（F3 接入点 1）：结构性的错误（没读过来源、字段没在本次更新里）仍然拒绝；
+  // 只有「引文没能在原文中逐字找到」降级处理——丢弃这条 evidence，不拒整卡，
+  // 回执里带「第 {n} 条引文未在原文中找到，已忽略」的提示。
+  const cited: { field: string; sourceId: string; quote: string; title: string; candidate: boolean }[] = []
+  const ignoredQuotes: string[] = []
+  if ("evidence" in input) {
+    for (const citation of input.evidence ?? []) {
+      const source = workspace.observed.get(`chapter:${citation.sourceId}`)
+      if (!source || !Object.hasOwn(fields, citation.field)) {
+        throw new Error("引用必须来自已读取正文，并支持本次更新的字段")
+      }
+      if (!containsQuote(stripHtml(String(source.content ?? "")), citation.quote)) {
+        ignoredQuotes.push(citation.quote)
+        continue
+      }
+      const candidate = workspace.candidate("chapter", citation.sourceId)
+      if (candidate && !run.changes.includes(candidate)) throw new Error("这条资料依赖尚未确认的正文，请先审阅该正文")
+      cited.push({ ...citation, title: String(source.title ?? ""), candidate: Boolean(candidate) })
     }
-    const candidate = workspace.candidate("chapter", citation.sourceId)
-    if (candidate && !run.changes.includes(candidate)) throw new Error("这条资料依赖尚未确认的正文，请先审阅该正文")
-    return { ...citation, title: String(source.title ?? ""), candidate: Boolean(candidate) }
-  }) : undefined
+  }
   const name = titleOf(fields)
   if (isCard && name && (workspace.cards(kind).some(row => row.id !== actualId && normalize("name" in row ? row.name : row.title) === normalize(name)) ||
       run.changes.some(change => change !== draft && change.state === "pending" && change.kind === kind && change.targetId !== actualId && normalize(change.title) === normalize(name)))) {
@@ -55,7 +73,7 @@ export function stageFields(input: z.infer<typeof itemSchema>, reason: string, r
   }
   if (isCard && !id && run.changes.some(change => change.kind === kind && !change.targetId && change.state === "pending" && normalize(change.title) === normalize(name))) {
     const same = run.changes.find(change => change.kind === kind && !change.targetId && change.state === "pending" && normalize(change.title) === normalize(name))!
-    if (sameFields(same.after, fields)) return same
+    if (sameFields(same.after, fields)) return { change: same, ignoredQuotes: [] }
     throw new Error("已有同名待审阅候选，请读取候选后使用其 ID 修改")
   }
   const inherited = fromPrior && draft ? { ...structuredClone(draft), id: uid("change") } : undefined
@@ -67,12 +85,12 @@ export function stageFields(input: z.infer<typeof itemSchema>, reason: string, r
     if (id && !draft) change.before = workspace.observed.get(key) ?? null
     if (!change.title && actualId) change.title = workspace.outlineTitle(kind, actualId)
     if (name) change.title = name
-    if (cited) change.evidence = [
+    if (cited.length) change.evidence = [
       ...(change.evidence ?? []).filter(item => !cited.some(citation => citation.field === item.field)),
       ...cited.filter(item => Object.hasOwn(change.after, item.field)),
     ]
     if (fromPrior && prior && draft) supersedeRun(run, prior, [draft.id])
-    return change
+    return { change, ignoredQuotes }
   } catch (error) {
     if (inherited) run.changes = run.changes.filter(change => change.id !== inherited.id)
     throw error
@@ -119,10 +137,12 @@ export async function organizeNotes(run: AgentRun, workspace: Workspace, request
   signal?.throwIfAborted()
   const changes: AgentChange[] = []
   let skipped = 0
+  let ignoredQuotes = 0
   for (const item of parsed.cards) {
     try {
       workspace.permitted(item.kind)
       const prepared = prepareMaterial(item, sources, existing)
+      ignoredQuotes += prepared.droppedEvidence
       if (!Object.keys(prepared.fields).length) continue
       if (run.changes.some(change => change.kind === prepared.kind && change.state === "pending" &&
         (prepared.targetId ? change.targetId === prepared.targetId : change.title === prepared.title) && !changes.includes(change))) continue
@@ -136,5 +156,5 @@ export async function organizeNotes(run: AgentRun, workspace: Workspace, request
       if (!changes.includes(change)) changes.push(change)
     } catch { skipped++ }
   }
-  return { changes, skipped }
+  return { changes, skipped, ignoredQuotes }
 }

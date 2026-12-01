@@ -84,6 +84,18 @@ const AI_TARGETS = [
 ];
 
 function toDraft(blueprint: ChapterBlueprint): BlueprintDraft {
+  const scenes = (blueprint.scenes ?? []).map((scene) => {
+    const safe = scene && typeof scene === "object" && !Array.isArray(scene) ? scene : null;
+    return {
+      id: safe?.id ?? uid("scene_"),
+      title: safe?.title ?? "",
+      summary: safe?.summary ?? "",
+      purpose: safe?.purpose ?? "",
+      characters: Array.isArray(safe?.characters) ? [...safe.characters] : [],
+      location: safe?.location ?? "",
+      emotion: safe?.emotion ?? "",
+    };
+  });
   return {
     goal: blueprint.goal,
     pov: blueprint.pov,
@@ -95,7 +107,7 @@ function toDraft(blueprint: ChapterBlueprint): BlueprintDraft {
     plotPoints: [...blueprint.plotPoints],
     hooks: [...blueprint.hooks],
     notes: blueprint.notes,
-    scenes: blueprint.scenes.map((scene) => ({ ...scene, characters: [...scene.characters] })),
+    scenes,
   };
 }
 
@@ -228,7 +240,7 @@ export function BlueprintEditor({
     (item) => item.plantedChapterId === chapter.id || item.payoffChapterId === chapter.id,
   );
   const chapterTitle = (id: string | null) => chapters.find((item) => item.id === id)?.title ?? tr("未知章节");
-  const status = CHAPTER_STATUS[chapter.status];
+  const status = CHAPTER_STATUS[chapter.status] ?? CHAPTER_STATUS.draft;
 
   return (
     <div className="space-y-3.5">
@@ -311,7 +323,7 @@ export function BlueprintEditor({
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <div className="mb-1.5 text-[13px] font-medium text-ink-2">{tr("视角 POV")}</div>
-              <Input value={draft.pov} onChange={(event) => update("pov", event.target.value)} placeholder={tr("例如：周晚 / 第三人称限知")} />
+              <Input value={draft.pov} onChange={(event) => update("pov", event.target.value)} placeholder={tr("例如：沈砚 / 第三人称限知")} />
             </div>
             <div>
               <div className="mb-1.5 text-[13px] font-medium text-ink-2">{tr("预估字数")}</div>

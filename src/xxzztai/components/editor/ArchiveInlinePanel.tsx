@@ -23,6 +23,8 @@ import { cn, formatWords, stripHtml } from "@/lib/ui/cn";
 import { InlineError, reindexChaptersByVolume, stripChapterNumber } from "@/components/outline/form-kit";
 import { useT } from "@/lib/i18n";
 import { ArchiveDetail } from "@/components/archives/ArchiveDetail";
+import { MemoryHealthBar } from "@/components/archives/MemoryHealthBar";
+import { ArchiveJobBar } from "@/components/archives/ArchiveJobBar";
 import { extractChapterArchive } from "@/components/archives/extract";
 import { FloatWindow } from "./FloatWindow";
 
@@ -255,6 +257,17 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
     setSelectedChapterId(null);
     setSelectedArchiveId(archiveId);
     setMinimized(false);
+  };
+
+  /** 记忆体检 issue 跳转：按章节 id 打开档案浮窗；章节已删则退回打开对应档案本身。 */
+  const openChapterById = (chapterId: string) => {
+    const chapter = chapters.find((item) => item.id === chapterId);
+    if (chapter) {
+      openChapter(chapter);
+      return;
+    }
+    const archive = archives.find((item) => item.chapterId === chapterId);
+    if (archive) openOrphan(archive.id);
   };
 
   const closeWindow = () => {
@@ -496,6 +509,12 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
 
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
+      {/* 档案抽取队列（P0-3）：定稿后后台抽取的进度与失败重试 */}
+      <ArchiveJobBar novelId={novelId} />
+
+      {/* 记忆体检摘要条（F4）：阻断 / 提醒 / 提示计数 + 可展开 issue 列表 */}
+      <MemoryHealthBar novelId={novelId} onOpenChapter={openChapterById} onOpenArchive={openOrphan} />
+
       {/* 顶部状态 + 补齐 */}
       <div className="shrink-0 border-b border-line">
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 pb-1.5 pt-2">

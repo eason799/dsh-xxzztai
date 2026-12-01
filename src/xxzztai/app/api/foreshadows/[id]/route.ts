@@ -14,6 +14,8 @@ const FORESHADOW_FIELDS: FieldSpec = {
   status: "str",
   priority: "str",
   expectedPayoff: "str",
+  plantedBeat: "str",
+  payoffBeat: "str",
   notes: "str",
 };
 

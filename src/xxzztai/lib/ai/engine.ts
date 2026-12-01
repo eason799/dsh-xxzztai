@@ -85,16 +85,19 @@ import {
   type EmergencePayload,
 } from "@/lib/ai/emergence-extract";
 import {
+  ARCHIVE_ANCHOR_RULES,
   ARCHIVE_TRUNCATED_MESSAGE,
   MANUAL_ARCHIVE_RULES,
   archiveLengthRules,
   archiveOutputBudget,
   manualArchiveBlock,
   mergeManualArchive,
+  validateArchiveAnchors,
   type ArchivePayload,
 } from "@/lib/ai/archive-extract";
 import { ApiError } from "@/lib/api-utils";
 import { estimateTokens, countWords, uid } from "@/lib/ui/cn";
+import { markStateQuality } from "@/lib/ai/state-quality";
 import { appendTaskConstraint, resolveTaskAuthorText } from "@/lib/ai/assist-brief";
 import { assembleContext, isAiVisibleAtChapter, type AssembledContext } from "@/lib/ai/context";
 import {
@@ -899,6 +902,7 @@ export async function* runArchiveExtract(params: ArchiveExtractParams): AsyncGen
       const system = [
         preset.systemPrompt,
         archiveLengthRules(attempt > 0),
+        ARCHIVE_ANCHOR_RULES,
         manual ? MANUAL_ARCHIVE_RULES : "",
         "只输出 JSON，不要输出 Markdown 代码块以外的任何文字。",
       ].filter(Boolean).join("\n\n");
@@ -953,11 +957,25 @@ export async function* runArchiveExtract(params: ArchiveExtractParams): AsyncGen
   }
 
   let newConflicts = 0;
+  // 锚句校验（F3）：提取结果里的【原文：…】逐字核对正文，失败的剥掉标记并落冲突
+  // 交作者裁决；校验通过则保留锚句，供档案过期后的体检复验（QUOTE_NOT_FOUND）。
+  payload = validateArchiveAnchors(payload, plain);
   if (manual) {
     const merged = mergeManualArchive(manual, payload);
     payload = merged.payload;
     newConflicts = merged.newConflicts;
   }
+
+  // 状态行质量闸：占位式（在场/被牵动）与抄自角色卡全书终态的行标成 weak，
+  // 留在档案里给作者看见，但不进上下文（否则 AI 会把「已故」当成第 N 章的事实）。
+  const characters = listCharacters(params.novelId);
+  const currentStateOf = (name: string): string | undefined => {
+    const probe = name.trim();
+    if (!probe) return undefined;
+    const hit = characters.find((character) => character.name.trim() === probe || character.aliases.some((alias) => alias.trim() === probe));
+    return hit?.currentState;
+  };
+  payload = { ...payload, characterStates: markStateQuality(payload.characterStates, currentStateOf).states };
 
   const archive = upsertArchive({
     novelId: params.novelId,
@@ -1428,10 +1446,12 @@ function buildDemoArchive(chapterId: string): Record<string, unknown> {
   const summary = blueprint?.goal || plain.slice(0, 120) || "本章推进了主线冲突。";
   return {
     chapterSummary: summary,
+    // 演示档案只写「本章在场，状态未抽取」：绝不能把角色卡上的 currentState 抄进来——
+    // 那张卡记的是全书终态，抄进第 17 章的档案，第 20 章写作时就会把结局当现状注入。
     characterStates: characters.map((character) => ({
       name: character.name,
-      state: character.currentState || "本章结束时情绪紧绷，仍未做出最终决定",
-      changes: "本章首次主动采取行动",
+      state: character.currentState ? "本章在场，具体状态未抽取（演示档案）" : "本章在场（演示档案）",
+      changes: "本章参与主线推进（演示档案）",
     })),
     settingStates: world.map((setting) => ({ title: setting.title, state: "本章补充了一条使用限制" })),
     ledger: [],

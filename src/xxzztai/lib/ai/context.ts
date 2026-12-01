@@ -8,7 +8,16 @@
  *
  * UI 的「上下文抽屉」直接消费 ContextSectionMeta[]，做到所见即所发。
  */
-import { BLUEPRINT_TENSION_LABEL, AXIOM_KIND_LABEL, AXIOM_PRECISION_LABEL, COGNITION_CERTAINTY_LABEL, FORESHADOW_CLEANUP_THRESHOLD, FORESHADOW_PRIORITY_LABEL, LOCATION_KIND_LABEL, MEMORY_STATUS_LABEL, RELATIONSHIP_DEBT_KIND_LABEL, type Chapter, type Character, type CognitionCertainty, type ContextConfig, type EmergenceEvent, type Foreshadow, type ID, type Location, type MemoryEntry, type WorldSetting, type WorldSnapshot } from "@/lib/types";
+import { BLUEPRINT_TENSION_LABEL, AXIOM_KIND_LABEL, AXIOM_PRECISION_LABEL, COGNITION_CERTAINTY_LABEL, FORESHADOW_ADVANCE_LIMITS, FORESHADOW_CLEANUP_THRESHOLD, FORESHADOW_PRIORITY_LABEL, LOCATION_KIND_LABEL, MEMORY_STATUS_LABEL, RELATIONSHIP_DEBT_KIND_LABEL, type ArchiveClaim, type Chapter, type Character, type CognitionCertainty, type ContextConfig, type EmergenceEvent, type Foreshadow, type ID, type Location, type MemoryEntry, type MemoryKind, type WorldSetting, type WorldSnapshot } from "@/lib/types";
+import {
+  claimIsEstablished,
+  collectHardContracts,
+  countHardContractTypes,
+  formatHardContractLine,
+  selectHardContracts,
+} from "./hard-contract";
+import { isChapterWindowActive } from "./chapter-window";
+import { isStateUsable } from "./state-quality";
 import type { TranslateParams } from "@/lib/i18n/core";
 import type { RuntimeKey } from "@/lib/i18n/runtime-keys";
 import {
@@ -32,6 +41,16 @@ import {
 } from "@/lib/repo";
 import { estimateTokens } from "@/lib/ui/cn";
 
+/**
+ * 档案条目的依据标注。只给「还没成立」的两类加尾巴：
+ * 推测与计划进上下文时不能读起来像已发生的事实，否则模型会把猜测当设定写下去。
+ */
+function claimTag(claim?: ArchiveClaim): string {
+  if (claim === "speculation") return "（推测，未证实）";
+  if (claim === "plan") return "（计划，尚未发生）";
+  return "";
+}
+
 export interface ChapterRef {
   chapter: Chapter;
   volumeTitle: string;
@@ -54,6 +73,7 @@ export type ContextSectionId =
   | "world"
   | "axioms"
   | "canon-events"
+  | "hard-contracts"
   | "foreshadows"
   | "recall"
   | "selection"
@@ -210,23 +230,41 @@ function recallPermission(accessibility: number, fidelity: number): RecallPermis
   return "feeling";
 }
 
-function memoryScores(entry: MemoryEntry) {
+/**
+ * 记忆可及性的章距衰减（F2，纯计算不落库）：
+ * accessibility = clamp01(0.10 + 0.85 * exp(-age / tau))，tau 按记忆层级取值。
+ * 记忆条目本身没有章号锚点，age 由调用方从「角色最后一次在档案里露面的章」反推；
+ * 反推不出锚点（age=null）时回退到旧的权重基线，不假装「刚发生」。
+ */
+const MEMORY_TAU: Record<MemoryKind, number> = { fact: 40, emotion: 12, relation: 12 };
+
+function memoryScores(entry: MemoryEntry, age: number | null) {
   const familiarity = clamp01(0.12 + entry.weight * 0.16);
-  const accessibility = clamp01((entry.status === "active" ? 0.72 : entry.status === "unresolved" ? 0.58 : 0.42) + entry.weight * 0.03);
+  const accessibility = age === null
+    ? clamp01((entry.status === "active" ? 0.72 : entry.status === "unresolved" ? 0.58 : 0.42) + entry.weight * 0.03)
+    : clamp01(
+      0.10 + 0.85 * Math.exp(-Math.max(0, age) / MEMORY_TAU[entry.kind]) *
+        (entry.status === "reinterpreted" ? 0.8 : entry.status === "unresolved" ? 0.9 : 1),
+    );
   const fidelity = clamp01(0.26 + (entry.note?.trim() ? 0.18 : 0) + (entry.content.length >= 24 ? 0.1 : 0));
   return { familiarity, accessibility, fidelity };
 }
 
-function foreshadowScores(foreshadow: Foreshadow) {
+/** 伏笔衰减：tau 取各优先级的推进间隔上限（high 10 / normal 15 / low 30 章）。 */
+function foreshadowScores(foreshadow: Foreshadow, age: number | null) {
   const familiarity = clamp01(0.25 + (foreshadow.priority === "high" ? 0.3 : foreshadow.priority === "normal" ? 0.2 : 0.1) +
     (foreshadow.status === "advanced" ? 0.15 : 0));
-  const accessibility = clamp01((foreshadow.status === "advanced" ? 0.82 : 0.68) + (foreshadow.expectedPayoff.trim() ? 0.05 : 0));
+  const payoffBonus = foreshadow.expectedPayoff.trim() ? 0.05 : 0;
+  const accessibility = age === null
+    ? clamp01((foreshadow.status === "advanced" ? 0.82 : 0.68) + payoffBonus)
+    : clamp01(0.10 + 0.85 * Math.exp(-Math.max(0, age) / FORESHADOW_ADVANCE_LIMITS[foreshadow.priority]) + payoffBonus);
   const fidelity = clamp01(0.24 + (foreshadow.description.length >= 24 ? 0.16 : 0) +
     (foreshadow.notes.trim() ? 0.16 : 0) + (foreshadow.expectedPayoff.trim() ? 0.1 : 0));
   return { familiarity, accessibility, fidelity };
 }
 
-function canonScores(event: EmergenceEvent) {
+/** 正典事件与 L0 硬契约不衰减：已成立的事实不因章距变旧。参数只为签名统一。 */
+function canonScores(event: EmergenceEvent, _chapterIndex: number | null) {
   const familiarity = clamp01(0.55 + (event.actors.length ? 0.1 : 0) + (event.parentEventId ? 0.1 : 0));
   const accessibility = 0.9;
   const fidelity = clamp01(0.24 + (event.source === "manual" ? 0.26 : 0) +
@@ -246,12 +284,13 @@ function recallLine(candidate: {
 
 function buildRecallSection(input: {
   novelId: ID;
+  chapters: ChapterRef[];
   characters: Character[];
   chapterIndex: number | null;
   relevanceText: string;
   explicitCharacterIds: Set<string>;
 }): string {
-  const { novelId, characters, chapterIndex, relevanceText, explicitCharacterIds } = input;
+  const { novelId, chapters, characters, chapterIndex, relevanceText, explicitCharacterIds } = input;
   type Candidate = Parameters<typeof recallLine>[0] & { score: number };
   const candidates: Candidate[] = [];
   const push = (candidate: Omit<Candidate, "score">, values: string[]) => {
@@ -260,10 +299,41 @@ function buildRecallSection(input: {
     candidates.push({ ...candidate, score });
   };
 
+  // 章距锚点（F2）：角色最后一次「在档案里露面」的章。记忆没有章号，可及性衰减
+  // 只能从这张在场表反推；没有档案佐证的角色记 null（回退旧基线，见 memoryScores）。
+  const chapterIndexById = new Map(chapters.map((ref) => [ref.chapter.id, ref.index]));
+  const lastSeenByName = new Map<string, number>();
+  if (chapterIndex !== null) {
+    for (const archive of listArchives(novelId)) {
+      const index = archive.chapterId ? chapterIndexById.get(archive.chapterId) : undefined;
+      if (index === undefined || index >= chapterIndex) continue;
+      for (const state of archive.characterStates) {
+        const name = state.name.trim();
+        if (name && (lastSeenByName.get(name) ?? -1) < index) lastSeenByName.set(name, index);
+      }
+    }
+  }
+  const memoryAgeOf = (character: Character): number | null => {
+    if (chapterIndex === null) return null;
+    const anchors = [character.name, ...character.aliases]
+      .map((name) => lastSeenByName.get(name))
+      .filter((value): value is number => value !== undefined);
+    if (!anchors.length) return null;
+    return Math.max(0, chapterIndex - Math.max(...anchors));
+  };
+  const foreshadowAgeOf = (foreshadow: Foreshadow): number | null => {
+    if (chapterIndex === null || !foreshadow.plantedChapterId) return null;
+    const planted = chapterIndexById.get(foreshadow.plantedChapterId);
+    return planted === undefined ? null : Math.max(0, chapterIndex - planted);
+  };
+
   for (const character of filterAiVisible(characters)
     .filter((entry) => isAiVisibleAtChapter(entry, chapterIndex) || explicitCharacterIds.has(entry.id))) {
-    for (const memory of character.memories.filter((entry) => entry.weight >= 3).slice(0, 3)) {
-      const scores = memoryScores(memory);
+    // 「翻旧账」也只能翻到第 N 章为止：还没发生的、已经被推翻的，都不该出现在候选里。
+    for (const memory of character.memories
+      .filter((entry) => entry.weight >= 3 && isChapterWindowActive(entry, chapterIndex))
+      .slice(0, 3)) {
+      const scores = memoryScores(memory, memoryAgeOf(character));
       push({ label: `角色记忆`, title: character.name,
         detail: `${memory.content}${memory.note ? `（注：${memory.note}）` : ""}${memory.status ? `［${MEMORY_STATUS_LABEL[memory.status]}］` : ""}`,
         ...scores }, [character.name, memory.content]);
@@ -271,13 +341,13 @@ function buildRecallSection(input: {
   }
   for (const foreshadow of listForeshadows(novelId)
     .filter((entry) => entry.status === "planted" || entry.status === "advanced").slice(0, 8)) {
-    const scores = foreshadowScores(foreshadow);
+    const scores = foreshadowScores(foreshadow, foreshadowAgeOf(foreshadow));
     push({ label: "伏笔旧账", title: foreshadow.title,
       detail: `${foreshadow.description}${foreshadow.expectedPayoff ? `，预期回收：${foreshadow.expectedPayoff}` : ""}`,
       ...scores }, [foreshadow.title, foreshadow.description]);
   }
   for (const event of listEmergenceEvents(novelId).slice(0, 6)) {
-    const scores = canonScores(event);
+    const scores = canonScores(event, chapterIndex);
     push({ label: "正典事件", title: event.title,
       detail: `${event.description}${event.worldDelta ? ` → ${event.worldDelta}` : ""}${event.consequences.length ? `；后果：${event.consequences.join("、")}` : ""}`,
       ...scores }, [event.title, event.description, ...event.actors]);
@@ -289,18 +359,47 @@ function buildRecallSection(input: {
 /** 认知档位展示顺序：确知 → 存疑 → 误信。 */
 const CERTAINTY_ORDER: CognitionCertainty[] = ["known", "suspected", "assumed"];
 
+/** 角色卡的「章级视角」：当前章序号 + 该角色在上一章结束时的状态（取自最近一份含它的档案）。 */
+export interface CharacterChapterView {
+  chapterIndex: number | null;
+  /** 本章之前最近一份含该角色的档案状态；null = 档案没覆盖他 */
+  state: { text: string; chapterIndex: number } | null;
+  /**
+   * 这本书是否已经在用档案（i.e. 作者已经写过带档案的章）。
+   * 用档案的书里，角色卡的 currentState 是「全书终态」，不能拿来顶替本章状态——
+   * 示例小说里就出现过把「已故」写进第一章的情况。
+   */
+  novelHasArchives?: boolean;
+}
+
 function characterLine(
   character: Character,
   detail: "brief" | "standard" | "full",
   nameOf: (targetId: string) => string,
+  view?: CharacterChapterView,
 ): string {
+  const speech = character.speechProfile;
+  const chapterIndex = view?.chapterIndex ?? null;
+  // 有档案的书里，档案是唯一可信的本章状态来源；没有档案佐证就不给状态，避免把终态提前。
+  const stateSuppressed = Boolean(view && chapterIndex !== null && view.novelHasArchives && !view.state);
+  const stateText = view?.state?.text ?? (stateSuppressed ? "" : character.currentState);
   if (detail === "brief") {
-    return `- ${character.name}${character.identity ? `（${character.identity}）` : ""}：${preview(character.currentState || character.personality, 60)}`;
+    // brief 档只带口头禅：一行之内也要让对话有辨识度。
+    const phrases = speech?.catchphrases?.length
+      ? `（口头禅：${speech.catchphrases.slice(0, 3).join("、")}）`
+      : "";
+    return `- ${character.name}${character.identity ? `（${character.identity}）` : ""}：${preview(stateText || character.personality, 60)}${phrases}`;
   }
   const parts: string[] = [];
   if (character.identity) parts.push(character.identity);
   if (character.personality) parts.push(`性格：${preview(character.personality, 80)}`);
-  if (character.currentState) parts.push(`当前：${preview(character.currentState, 100)}`);
+  // 状态按章对齐：优先用「上一章结束时的状态」，没有档案才回退到角色卡上的初始状态并标明。
+  if (stateText) {
+    parts.push(`${view?.state ? `当前（第${view.state.chapterIndex}章末）` : "当前"}：${preview(stateText, 100)}`);
+  } else if (stateSuppressed) {
+    // 有档案、但他在这之前的档案里没露过面：宁可说「没登记」，也不拿终态冒充本章状态。
+    parts.push("当前状态：本章之前的档案里没有他的状态记录（角色卡上记的是全书终态，不要当成这一章的事实）");
+  }
   // 六层结构（standard 档起）：执念 / 目标 / 隐性欲望 / 恐惧直接影响压力下的选择。
   if (character.goals) parts.push(`当前目标：${preview(character.goals, 70)}`);
   if (character.obsession) parts.push(`核心执念（硬约束，违背要付代价）：${preview(character.obsession, 50)}`);
@@ -310,33 +409,46 @@ function characterLine(
   if (detail === "full") {
     if (character.appearance) parts.push(`外貌：${preview(character.appearance, 70)}`);
     if (character.speechStyle) parts.push(`说话风格：${preview(character.speechStyle, 60)}`);
+    // 语言基因卡（F5）：full 档整行注入，对话要守住句式节奏、口头禅、禁说词与小动作。
+    if (speech) {
+      const gene = [
+        speech.rhythm ? `句式节奏 ${preview(speech.rhythm, 40)}` : "",
+        speech.catchphrases.length ? `口头禅 ${speech.catchphrases.slice(0, 5).join("、")}` : "",
+        speech.forbidden.length ? `禁说 ${speech.forbidden.slice(0, 5).join("、")}` : "",
+        speech.signatureAction ? `标志性小动作 ${preview(speech.signatureAction, 40)}` : "",
+      ].filter(Boolean).join("；");
+      if (gene) parts.push(`语言基因（对话要守住）：${gene}`);
+    }
     if (character.secrets) parts.push(`秘密（仅作者知晓）：${preview(character.secrets, 80)}`);
     if (character.arc) parts.push(`弧光：${preview(character.arc, 80)}`);
     if (character.selfNarrative) parts.push(`自我叙事（他会为此辩护）：${preview(character.selfNarrative, 70)}`);
     if (character.bias) parts.push(`认知偏差（习惯性看错）：${preview(character.bias, 60)}`);
-    // 未结关系债：推着他行动的那几笔账。
+    // 未结关系债：推着他行动的那几笔账。第 N 章时，untilChapter 已过的债不再算「还挂着」。
     const debts = character.debts
-      .filter((debt) => debt.status !== "settled")
+      .filter((debt) => debt.status !== "settled" && isChapterWindowActive(debt, chapterIndex))
       .sort((left, right) => right.weight - left.weight)
       .slice(0, 3);
     if (debts.length) {
       parts.push(`关系债（未结）：${debts.map((debt) => `${debt.target}（${RELATIONSHIP_DEBT_KIND_LABEL[debt.kind]}·w${debt.weight}）：${preview(debt.content, 40)}`).join("；")}`);
     }
     // 「谁知道什么」：按确知 / 存疑 / 误信分档。误信条目未必是事实，是误会之源。
-    if (character.cognition.length) {
+    // 这一层必须按章过滤：他第 3 章还不知道的事，不能在第 3 章的稿子里被他说出来。
+    const cognitionEntries = character.cognition.filter((entry) => isChapterWindowActive(entry, chapterIndex));
+    if (cognitionEntries.length) {
       const cognition = CERTAINTY_ORDER
         .map((certainty) => {
-          const items = character.cognition.filter((entry) => entry.certainty === certainty);
+          const items = cognitionEntries.filter((entry) => entry.certainty === certainty);
           if (!items.length) return "";
-          return `${COGNITION_CERTAINTY_LABEL[certainty]}：${items.map((entry) => preview(`${entry.topic}——${entry.content}`, 50)).join("；")}`;
+          return `${COGNITION_CERTAINTY_LABEL[certainty]}：${items.map((entry) => `${entry.fromChapter != null ? `〔第${entry.fromChapter}章获知〕` : ""}${preview(`${entry.topic}——${entry.content}`, 50)}`).join("；")}`;
         })
         .filter(Boolean)
         .join("；");
       if (cognition) parts.push(`认知（谁知道什么，写作时按此口径而非作者全知视角）：${cognition}`);
     }
     // 重记忆：权重 ≥4 的记忆摘要，是行为惯性。
-    if (character.memories.length) {
-      const heavy = [...character.memories]
+    const activeMemories = character.memories.filter((entry) => isChapterWindowActive(entry, chapterIndex));
+    if (activeMemories.length) {
+      const heavy = [...activeMemories]
         .filter((entry) => entry.weight >= 4)
         .sort((left, right) => right.weight - left.weight)
         .slice(0, 3);
@@ -586,6 +698,11 @@ export function assembleContext(input: AssembledContextInput): AssembledContext 
     if (styleText) sections.push(buildSection("style", "文风指南", styleText, 35));
   }
 
+  // 全书序号表：档案、正典事件、角色状态都按它对齐（档案里的 order_index 只是写入时快照）。
+  const chapterIndexById = new Map(chapters.map((ref) => [ref.chapter.id, ref.index]));
+  // 档案只读一次，下面「故事档案 / 角色状态对齐 / L0 硬契约 / 翻旧账」都复用，避免反复扫库。
+  const allArchives = listArchives(novelId);
+
   // 2. 三级大纲
   if (config.includeNovelOutline) {
     sections.push(buildSection("novel-outline", "作品总纲", formatNovelOutline(novelId), 50));
@@ -616,8 +733,7 @@ export function assembleContext(input: AssembledContextInput): AssembledContext 
   //    过滤一律按 chapterId 反解全书序号：档案里存的 order_index 只是写入时的快照，
   //    插章/移动/拆卷之后会和真实阅读序脱节（漏掉最近几章，或把本章自己的档案也塞进来）。
   if (config.includeArchives && chapterIndex !== null) {
-    const chapterIndexById = new Map(chapters.map((ref) => [ref.chapter.id, ref.index]));
-    const archives = listArchives(novelId)
+    const archives = allArchives
       .flatMap((archive) => {
         const index = archive.chapterId ? chapterIndexById.get(archive.chapterId) : undefined;
         return index !== undefined && index < chapterIndex ? [{ archive, index }] : [];
@@ -628,10 +744,10 @@ export function assembleContext(input: AssembledContextInput): AssembledContext 
       const lines: string[] = [`【第${index}章《${archive.chapterTitle}》档案】`];
       if (archive.chapterSummary) lines.push(archive.chapterSummary);
       if (archive.characterStates.length) {
-        lines.push(`角色状态：${archive.characterStates.map((item) => `${item.name}—${item.state}${item.changes ? `（${item.changes}）` : ""}`).join("；")}`);
+        lines.push(`角色状态：${archive.characterStates.map((item) => `${item.name}—${item.state}${item.changes ? `（${item.changes}）` : ""}${claimTag(item.claim)}`).join("；")}`);
       }
       if (archive.settingStates.length) {
-        lines.push(`设定状态：${archive.settingStates.map((item) => `${item.title}—${item.state}`).join("；")}`);
+        lines.push(`设定状态：${archive.settingStates.map((item) => `${item.title}—${item.state}${claimTag(item.claim)}`).join("；")}`);
       }
       if (archive.ledger.length) {
         lines.push(`总账：${archive.ledger.map((item) => `${item.name} ${item.delta}（结余 ${item.balance}）`).join("；")}`);
@@ -662,6 +778,41 @@ export function assembleContext(input: AssembledContextInput): AssembledContext 
     }
   }
 
+  // 4c. 角色状态对齐到章节：每个角色取「本章之前」最近一份档案里的状态（即上一章结束时的样子）。
+  //     角色卡上的 currentState 是全书单值（最新/初始），直接塞进第 3 章会提前剧透，所以这里用档案兜住。
+  //     同一个角色可能被多份档案记到，按章倒序收成候选；占位式（在场/被牵动）与抄自终态的行跳过，
+  //     让「上一份真正写了状态」的档案兜住，而不是被一条空账顶掉。
+  const stateCandidates = new Map<string, { text: string; chapterIndex: number }[]>();
+  if (chapterIndex !== null) {
+    const earlier = allArchives
+      .flatMap((archive) => {
+        const index = archive.chapterId ? chapterIndexById.get(archive.chapterId) : undefined;
+        return index !== undefined && index < chapterIndex ? [{ archive, index }] : [];
+      })
+      .sort((left, right) => right.index - left.index);
+    for (const { archive, index } of earlier) {
+      for (const item of archive.characterStates) {
+        if (!claimIsEstablished(item.claim)) continue;
+        const name = item.name.trim();
+        const text = item.state.trim();
+        if (!name || !text) continue;
+        const list = stateCandidates.get(name) ?? [];
+        list.push({ text, chapterIndex: index });
+        stateCandidates.set(name, list);
+      }
+    }
+  }
+  const chapterStateOf = (character: Character): { text: string; chapterIndex: number } | null => {
+    const probes = [character.name, ...character.aliases].map((name) => name.trim()).filter(Boolean);
+    for (const probe of probes) {
+      for (const hit of stateCandidates.get(probe) ?? []) {
+        if (!isStateUsable(hit.text, character.currentState)) continue;
+        return hit;
+      }
+    }
+    return null;
+  };
+
   // 5. 角色 / 世界观 / 伏笔；先给当前剧情相关的资料留预算。
   const characters = listCharacters(novelId);
   const nameOf = (targetId: string): string => characters.find((character) => character.id === targetId)?.name ?? "";
@@ -683,7 +834,11 @@ export function assembleContext(input: AssembledContextInput): AssembledContext 
         ),
       }))
       .sort((left, right) => right.score - left.score || left.index - right.index)
-      .map(({ character }) => characterLine(character, config.characterDetail, nameOf));
+      .map(({ character }) => characterLine(character, config.characterDetail, nameOf, {
+        chapterIndex,
+        state: chapterStateOf(character),
+        novelHasArchives: allArchives.length > 0,
+      }));
     sections.push(buildSection("characters", "角色资料", visible.join("\n"), 25));
   }
   if (config.includeWorld) {
@@ -734,7 +889,14 @@ export function assembleContext(input: AssembledContextInput): AssembledContext 
     sections.push(buildSection("axioms", "世界公理", axiomLines.join("\n"), 27));
 
     // 正典事件是「已经发生过、不能再改」的事实：正文写作与后续推演都以它为准。
-    const canonEvents = listEmergenceEvents(novelId).slice(0, 10);
+    // 但「已发生」是相对当前章而言：排在当前章之后的事件还没发生，不应当成既成事实塞进来。
+    const canonEvents = listEmergenceEvents(novelId)
+      .filter((event) => {
+        if (chapterIndex === null || !event.chapterId) return true;
+        const index = chapterIndexById.get(event.chapterId);
+        return index === undefined || index <= chapterIndex;
+      })
+      .slice(0, 10);
     if (canonEvents.length) {
       const lines = canonEvents.map((event) => {
         const chapter = event.chapterId ? getChapter(event.chapterId) : undefined;
@@ -772,8 +934,44 @@ export function assembleContext(input: AssembledContextInput): AssembledContext 
     sections.push(buildSection("foreshadows", "伏笔清单", lines.join("\n"), 10));
   }
 
-  // 5b. 翻旧账：按保真度给出写权限，避免把模糊旧事当作可逐字引用的细节。
-  const recallText = buildRecallSection({ novelId, characters, chapterIndex, relevanceText, explicitCharacterIds });
+  // 5b-1. L0 硬契约：已经成立、写时不能无声违背的事实。只收结构化数据
+  //       （正典事件 / 未清关系债 / 主线级伏笔）；档案里命中正则的「未登记硬事实」
+  //       只进体检（memory-health），不进 agent loop——是否登记成卡由作者裁决。
+  //       正典事件与硬契约不衰减、不参与预算裁剪（见 brief.ts 的 HARD_SECTIONS）。
+  if (config.includeAxioms || config.includeCharacters || config.includeForeshadows) {
+    const allContracts = collectHardContracts({
+      events: listEmergenceEvents(novelId),
+      characters,
+      foreshadows: listForeshadows(novelId),
+      archives: allArchives,
+      chapterIndexById,
+      atChapter: chapterIndex,
+    });
+    // 按类配额取（债 / 伏笔有保底），不是按收集顺序截前 12 条——否则历史事件会把旧账挤掉。
+    const { kept, dropped } = selectHardContracts(allContracts);
+    const contractLines = kept.map(formatHardContractLine);
+    if (dropped.length) {
+      const byType = countHardContractTypes(dropped);
+      const parts: string[] = [];
+      if (byType.debt) parts.push(`关系债 ${byType.debt}`);
+      if (byType.foreshadow) parts.push(`主线伏笔 ${byType.foreshadow}`);
+      if (byType.canon) parts.push(`正典事件 ${byType.canon}`);
+      // 点名被挤掉的非事件类（债 / 伏笔），AI 才知道写前该翻谁的旧账；事件本身可全文检索。
+      const named = dropped
+        .filter((item) => item.sourceType !== "canon")
+        .slice(0, 3)
+        .map((item) => item.topic);
+      contractLines.push(
+        `另有 ${dropped.length} 条未列入（${parts.join("、")}）${named.length ? `：${named.join("；")}` : ""}，写前按在场人物翻旧账。`,
+      );
+    }
+    if (contractLines.length) {
+      sections.push(buildSection("hard-contracts", "L0 硬契约", contractLines.join("\n"), 24, "L0 硬契约"));
+    }
+  }
+
+  // 5b-2. 翻旧账：按保真度给出写权限，避免把模糊旧事当作可逐字引用的细节。
+  const recallText = buildRecallSection({ novelId, chapters, characters, chapterIndex, relevanceText, explicitCharacterIds });
   if (recallText) sections.push(buildSection("recall", "翻旧账（按写权限）", recallText, 12, "翻旧账（按写权限）"));
 
   // 6. 选中片段 / @ 引用（最高优先级：这是用户明确要求处理的内容）
@@ -785,7 +983,7 @@ export function assembleContext(input: AssembledContextInput): AssembledContext 
       characters: new Map(listCharacters(novelId).map((item) => [item.id, item])),
       locations: new Map(listLocations(novelId).map((item) => [item.id, item])),
       worlds: new Map(listWorld(novelId).map((item) => [item.id, item])),
-      archives: new Map(listArchives(novelId).map((item) => [item.id, item])),
+      archives: new Map(allArchives.map((item) => [item.id, item])),
       foreshadows: new Map(listForeshadows(novelId).map((item) => [item.id, item])),
       chapterContents: new Map(),
     };

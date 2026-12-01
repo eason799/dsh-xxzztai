@@ -17,7 +17,7 @@ import { Badge, Card, Progress } from "@/components/ui/kit";
 import { LinkPendingIcon } from "@/components/ui/LinkPendingIcon";
 import { CHAPTER_STATUS_LABEL, type Chapter, type ChapterSummary } from "@/lib/types";
 import { useT } from "@/lib/i18n";
-import { cn, formatRelativeTime, formatWords } from "@/lib/ui/cn";
+import { cn, formatRelativeTime, formatWords, formatWordsExact } from "@/lib/ui/cn";
 
 export interface ChapterEntry {
   chapter: ChapterSummary;
@@ -177,11 +177,20 @@ export interface VolumeProgressCardProps {
 
 export function VolumeProgressCard({ volumes, looseChapters, editorBase }: VolumeProgressCardProps) {
   const tr = useT();
+  /** 明细与合计必须同源同精度：各卷用精确字数，合计就是把它们相加，不用再取整一次。 */
+  const volumeWords = volumes.reduce(
+    (sum, volume) => sum + volume.chapters.reduce((inner, chapter) => inner + chapter.wordCount, 0),
+    0,
+  );
+  const looseWords = looseChapters.reduce((sum, chapter) => sum + chapter.wordCount, 0);
+  const totalWords = volumeWords + looseWords;
   return (
     <Card className="p-4 sm:p-5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
         <h3 className="text-[13.5px] font-medium text-ink">{tr("卷进度")}</h3>
-        <span className="text-[11px] text-ink-3">{tr("{count} 卷", { count: volumes.length })}</span>
+        <span className="text-[11px] tabular-nums text-ink-3">
+          {tr("{count} 卷 · 合计 {words} 字", { count: volumes.length, words: formatWordsExact(totalWords) })}
+        </span>
       </div>
       <div className="mt-3.5 space-y-4">
         {volumes.map((volume) => {
@@ -198,8 +207,8 @@ export function VolumeProgressCard({ volumes, looseChapters, editorBase }: Volum
                 >
                   {volume.title}
                 </Link>
-                <span className="shrink-0 font-mono text-[10.5px] text-ink-3">
-                  {tr("{done}/{total} 章 · {words}", { done, total: chapterCount, words: formatWords(words) })}
+                <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-ink-3">
+                  {tr("{done}/{total} 章 · {words}", { done, total: chapterCount, words: formatWordsExact(words) })}
                 </span>
               </div>
               <Progress value={percent} max={100} tone={percent === 100 ? "jade" : "accent"} className="mt-1.5" />
@@ -217,7 +226,9 @@ export function VolumeProgressCard({ volumes, looseChapters, editorBase }: Volum
           <div>
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-[12.5px] text-ink-2">{tr("未分卷章节")}</span>
-              <span className="shrink-0 font-mono text-[10.5px] text-ink-3">{tr("{count} 章", { count: looseChapters.length })}</span>
+              <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-ink-3">
+                {tr("{count} 章 · {words}", { count: looseChapters.length, words: formatWordsExact(looseWords) })}
+              </span>
             </div>
             <div className="mt-1.5 flex flex-wrap gap-1">
               {looseChapters.slice(0, 8).map((chapter) => (
@@ -229,6 +240,11 @@ export function VolumeProgressCard({ volumes, looseChapters, editorBase }: Volum
                   {chapter.title}
                 </Link>
               ))}
+              {looseChapters.length > 8 ? (
+                <span className="rounded-sm px-1 py-0.5 text-[10.5px] text-ink-4">
+                  {tr("另有 {count} 章", { count: looseChapters.length - 8 })}
+                </span>
+              ) : null}
             </div>
           </div>
         ) : null}

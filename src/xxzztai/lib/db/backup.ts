@@ -305,26 +305,49 @@ function recoverySnapshot(): string {
   }
 }
 
+/**
+ * Insert selected books from a validated snapshot. The caller owns the
+ * transaction: demo seeding runs inside tx(), while restore wraps the same
+ * import in its own transaction together with a recovery snapshot.
+ */
+export function insertSelectedSnapshot(snapshot: Snapshot, selected: string[]): { novelIds: string[]; sourceNovelIds: string[]; books: number; ids: Map<string, string> } {
+  const rows = selectRows(snapshot.rows, new Set(selected))
+  if (rows.novels.length !== selected.length) throw new ApiError("部分作品已不存在，请刷新后重试", 404)
+  const sourceNovelIds = rows.novels.map(row => String(row.id))
+  const ids = copyIds(rows)
+  const novelIds: string[] = []
+  for (const table of tables) {
+    const prepared = rows[table].map(source => prepareRow(table, source, ids))
+    if (table === "novels") novelIds.push(...prepared.map(row => String(row.id)))
+    insertRows(getDb(), table, prepared)
+  }
+  return { novelIds, sourceNovelIds, books: rows.novels.length, ids }
+}
+
 export function importSnapshot(snapshot: Snapshot, selected: string[] | null): BackupImportResult {
   if (!selected && snapshot.scope !== "all") throw new ApiError("仅整库备份支持整库恢复")
-  const rows = selected ? selectRows(snapshot.rows, new Set(selected)) : snapshot.rows
-  if (selected && rows.novels.length !== selected.length) throw new ApiError("部分作品已不存在，请刷新后重试", 404)
-  const ids = selected ? copyIds(rows) : new Map<string, string>()
+  if (selected) {
+    const { sourceNovelIds, books, ids } = insertSelectedSnapshot(snapshot, selected)
+    return {
+      books,
+      preferences: remapBackupPreferences(snapshot.preferences, sourceNovelIds, ids, false),
+    }
+  }
+  const rows = snapshot.rows
+  const ids = new Map<string, string>()
   const db = getDb()
+  const destinationKeys = new Map<string, Row>()
   let recoveryFile: string | undefined
   db.exec("BEGIN IMMEDIATE")
   try {
     db.exec("PRAGMA defer_foreign_keys = ON")
-    const destinationKeys = new Map<string, Row>()
-    if (!selected) {
-      recoveryFile = recoverySnapshot()
-      if (!snapshot.includesKeys) {
-        for (const row of db.prepare("SELECT id,kind,base_url,api_key FROM providers").all() as Row[]) {
-          destinationKeys.set(String(row.id), row)
-        }
+    recoveryFile = recoverySnapshot()
+    if (!snapshot.includesKeys) {
+      for (const row of db.prepare("SELECT id,kind,base_url,api_key FROM providers").all() as Row[]) {
+        destinationKeys.set(String(row.id), row)
       }
-      for (const table of [...tables].reverse()) db.exec(`DELETE FROM ${table}`)
     }
+    for (const table of [...tables].reverse()) db.exec(`DELETE FROM ${table}`)
     for (const table of tables) {
       const prepared = rows[table].map(source => {
         const row = prepareRow(table, source, ids)
@@ -345,6 +368,6 @@ export function importSnapshot(snapshot: Snapshot, selected: string[] | null): B
   return {
     books: rows.novels.length,
     recoveryFile,
-    preferences: remapBackupPreferences(snapshot.preferences, rows.novels.map(row => String(row.id)), ids, !selected),
+    preferences: remapBackupPreferences(snapshot.preferences, rows.novels.map(row => String(row.id)), ids, true),
   }
 }

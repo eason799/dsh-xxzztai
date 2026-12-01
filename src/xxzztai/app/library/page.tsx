@@ -229,7 +229,7 @@ export default function LibraryPage() {
               <EmptyState
                 icon={<BookOpenText className="size-7" />}
                 title={tr("书架还是空的")}
-                description={tr("写一本自己的书，或者先创建示例作品《潮信》，看看长篇在小说写作台里长什么样。")}
+                description={tr("写一本自己的书，或者先创建示例作品《雾港无灯》，看看长篇在小说写作台里长什么样。")}
                 action={
                   <div className="flex flex-col gap-2 sm:flex-row">
                     <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreateOpen(true)}>

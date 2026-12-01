@@ -23,6 +23,8 @@ import { DEFAULT_APP_SETTINGS, MAX_CONTEXT_BUDGET, MAX_OUTPUT_TOKENS } from "./t
 import type {
   AiFeature,
   AiLog,
+  AiStageSpend,
+  AiStage,
   AiLogStatus,
   AiUsage,
   AppSettings,
@@ -53,6 +55,8 @@ import type {
   Location,
   LocationKind,
   ID,
+  Illustration,
+  ScenePlan,
   MemoryEntry,
   MemoryStatus,
   ModelOption,
@@ -78,6 +82,8 @@ import type {
   WorldSetting,
   WorldSnapshot,
 } from "./types";
+import { normalizeSpeechProfile } from "./types";
+import { resolveStage, stageOfFeature } from "./ai/stage";
 import { uid } from "./ui/cn";
 
 /* ============================== 小工具 ============================== */
@@ -135,6 +141,7 @@ const NOVEL_COLS: Record<string, string> = {
   wordGoal: "word_goal",
   targetChapters: "target_chapters",
   styleGuide: "style_guide",
+  illustrationStyle: "illustration_style",
   pov: "pov",
   forbiddenWords: "forbidden_words",
 };
@@ -153,6 +160,7 @@ function novelFromRow(r: Row): Novel {
     wordGoal: n(r.word_goal, 1000000),
     targetChapters: n(r.target_chapters, 300),
     styleGuide: s(r.style_guide),
+    illustrationStyle: s(r.illustration_style),
     pov: s(r.pov),
     forbiddenWords: parseJson<string[]>(r.forbidden_words, []),
     createdAt: s(r.created_at),
@@ -188,6 +196,7 @@ export function createNovel(input: CreateNovelInput): Novel {
     wordGoal: input.wordGoal ?? 1000000,
     targetChapters: input.targetChapters ?? 300,
     styleGuide: input.styleGuide ?? "",
+    illustrationStyle: input.illustrationStyle ?? "",
     pov: input.pov ?? "第三人称",
     forbiddenWords: input.forbiddenWords ?? [],
     createdAt: now,
@@ -195,9 +204,9 @@ export function createNovel(input: CreateNovelInput): Novel {
     lastOpenedAt: now,
   };
   run(
-    `INSERT INTO novels (id,title,subtitle,author,genre,tags,synopsis,cover_key,status,word_goal,target_chapters,style_guide,pov,forbidden_words,created_at,updated_at,last_opened_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    [data.id, data.title, data.subtitle, data.author, data.genre, toJson(data.tags), data.synopsis, data.coverKey, data.status, data.wordGoal, data.targetChapters, data.styleGuide, data.pov, toJson(data.forbiddenWords), now, now, now],
+    `INSERT INTO novels (id,title,subtitle,author,genre,tags,synopsis,cover_key,status,word_goal,target_chapters,style_guide,illustration_style,pov,forbidden_words,created_at,updated_at,last_opened_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [data.id, data.title, data.subtitle, data.author, data.genre, toJson(data.tags), data.synopsis, data.coverKey, data.status, data.wordGoal, data.targetChapters, data.styleGuide, data.illustrationStyle, data.pov, toJson(data.forbiddenWords), now, now, now],
   );
   return data;
 }
@@ -563,6 +572,38 @@ export function saveVolumeOutline(volumeId: ID, data: Partial<VolumeOutline>): V
 const tensionOf = (raw: unknown): ChapterBlueprint["suspense"] =>
   raw === "low" || raw === "high" ? raw : "medium";
 
+/**
+ * 老版本 seed / 备份导入的 scenes 是纯字符串数组（地点列表），新结构是 ScenePlan[]。
+ * 直接按对象读取会在草稿初始化处抛错，导致整页章纲浮窗空白；这里统一归一化。
+ */
+function normalizeScenes(raw: unknown): ChapterBlueprint["scenes"] {
+  const list = Array.isArray(raw) ? raw : [];
+  return list.map((entry, index) => {
+    if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const scene = entry as Partial<ScenePlan>;
+      return {
+        id: s(scene.id, uid("scene_")),
+        title: s(scene.title),
+        summary: s(scene.summary),
+        purpose: s(scene.purpose),
+        characters: Array.isArray(scene.characters) ? scene.characters.map((c) => s(c)) : [],
+        location: s(scene.location),
+        emotion: s(scene.emotion),
+      };
+    }
+    const title = s(entry);
+    return {
+      id: uid("scene_"),
+      title,
+      summary: "",
+      purpose: "",
+      characters: [],
+      location: title,
+      emotion: "",
+    };
+  });
+}
+
 function blueprintFromRow(r: Row): ChapterBlueprint {
   return {
     id: s(r.id),
@@ -572,7 +613,7 @@ function blueprintFromRow(r: Row): ChapterBlueprint {
     pov: s(r.pov),
     conflict: s(r.conflict),
     emotionalArc: s(r.emotional_arc),
-    scenes: parseJson<ChapterBlueprint["scenes"]>(r.scenes, []),
+    scenes: normalizeScenes(parseJson<unknown>(r.scenes, [])),
     plotPoints: parseJson<string[]>(r.plot_points, []),
     hooks: parseJson<string[]>(r.hooks, []),
     suspense: tensionOf(r.suspense),
@@ -622,7 +663,7 @@ export interface KeptIdentity { id: ID; createdAt: string; updatedAt: string }
 const CHAR_COLS: Record<string, string> = {
   name: "name", aliases: "aliases", role: "role", gender: "gender", age: "age", identity: "identity",
   appearance: "appearance", personality: "personality", goals: "goals", secrets: "secrets", arc: "arc",
-  speechStyle: "speech_style", relations: "relations", currentState: "current_state",
+  speechStyle: "speech_style", speechProfile: "speech_profile", relations: "relations", currentState: "current_state",
   selfNarrative: "self_narrative", fear: "fear", obsession: "obsession", bias: "bias",
   hiddenDesire: "hidden_desire", cognition: "cognition", memories: "memories", debts: "debts",
   emotion: "emotion", emotionWeight: "emotion_weight",
@@ -645,6 +686,7 @@ function characterFromRow(r: Row): Character {
     secrets: s(r.secrets),
     arc: s(r.arc),
     speechStyle: s(r.speech_style),
+    speechProfile: normalizeSpeechProfile(parseJson<unknown>(r.speech_profile, {})),
     selfNarrative: s(r.self_narrative),
     fear: s(r.fear),
     obsession: s(r.obsession),
@@ -681,22 +723,23 @@ export function createCharacter(novelId: ID, input: Partial<Character> & { name:
   const base: Character = {
     id, novelId, name: input.name, aliases: [], role: "supporting", gender: "", age: "",
     identity: "", appearance: "", personality: "", goals: "", secrets: "", arc: "", speechStyle: "",
+    speechProfile: { catchphrases: [], forbidden: [] },
     selfNarrative: "", fear: "", obsession: "", bias: "", hiddenDesire: "", cognition: [], memories: [], debts: [],
     emotion: "", emotionWeight: 0,
     relations: [], currentState: "", aiVisible: true, revealAtChapter: null, tags: [], pinned: false,
     createdAt: now, updatedAt: now,
   };
-  const c: Character = { ...base, ...input, id, novelId };
+  const c: Character = { ...base, ...input, id, novelId, speechProfile: normalizeSpeechProfile(input.speechProfile) };
   run(
-    `INSERT INTO characters (id,novel_id,name,aliases,role,gender,age,identity,appearance,personality,goals,secrets,arc,speech_style,self_narrative,fear,obsession,bias,hidden_desire,cognition,memories,debts,emotion,emotion_weight,relations,current_state,ai_visible,reveal_at_chapter,tags,pinned,created_at,updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    [c.id, c.novelId, c.name, toJson(c.aliases), c.role, c.gender, c.age, c.identity, c.appearance, c.personality, c.goals, c.secrets, c.arc, c.speechStyle, c.selfNarrative, c.fear, c.obsession, c.bias, c.hiddenDesire, toJson(c.cognition), toJson(c.memories), toJson(c.debts), c.emotion, c.emotionWeight, toJson(c.relations), c.currentState, c.aiVisible ? 1 : 0, c.revealAtChapter, toJson(c.tags), c.pinned ? 1 : 0, keep?.createdAt ?? now, keep?.updatedAt ?? now],
+    `INSERT INTO characters (id,novel_id,name,aliases,role,gender,age,identity,appearance,personality,goals,secrets,arc,speech_style,speech_profile,self_narrative,fear,obsession,bias,hidden_desire,cognition,memories,debts,emotion,emotion_weight,relations,current_state,ai_visible,reveal_at_chapter,tags,pinned,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [c.id, c.novelId, c.name, toJson(c.aliases), c.role, c.gender, c.age, c.identity, c.appearance, c.personality, c.goals, c.secrets, c.arc, c.speechStyle, toJson(c.speechProfile), c.selfNarrative, c.fear, c.obsession, c.bias, c.hiddenDesire, toJson(c.cognition), toJson(c.memories), toJson(c.debts), c.emotion, c.emotionWeight, toJson(c.relations), c.currentState, c.aiVisible ? 1 : 0, c.revealAtChapter, toJson(c.tags), c.pinned ? 1 : 0, keep?.createdAt ?? now, keep?.updatedAt ?? now],
   );
   return keep ? { ...c, createdAt: keep.createdAt, updatedAt: keep.updatedAt } : c;
 }
 
 export function updateCharacter(id: ID, data: Partial<Character>): Character {
-  patch("characters", id, CHAR_COLS, data as Record<string, unknown>, ["aliases", "relations", "tags", "cognition", "memories", "debts"]);
+  patch("characters", id, CHAR_COLS, data as Record<string, unknown>, ["aliases", "relations", "tags", "cognition", "memories", "debts", "speechProfile"]);
   const next = getCharacter(id);
   if (!next) throw new Error(`character not found: ${id}`);
   return next;
@@ -780,7 +823,7 @@ export function deleteWorld(id: ID): void {
 const FORE_COLS: Record<string, string> = {
   title: "title", description: "description", plantedChapterId: "planted_chapter_id",
   payoffChapterId: "payoff_chapter_id", status: "status", priority: "priority",
-  expectedPayoff: "expected_payoff", notes: "notes",
+  expectedPayoff: "expected_payoff", plantedBeat: "planted_beat", payoffBeat: "payoff_beat", notes: "notes",
 };
 
 function foreshadowFromRow(r: Row): Foreshadow {
@@ -794,6 +837,8 @@ function foreshadowFromRow(r: Row): Foreshadow {
     status: s(r.status, "planted") as ForeshadowStatus,
     priority: s(r.priority, "normal") as ForeshadowPriority,
     expectedPayoff: s(r.expected_payoff),
+    plantedBeat: s(r.planted_beat),
+    payoffBeat: s(r.payoff_beat),
     notes: s(r.notes),
     createdAt: s(r.created_at),
     updatedAt: s(r.updated_at),
@@ -809,13 +854,14 @@ export function createForeshadow(novelId: ID, input: Partial<Foreshadow> & { tit
   const id = keep?.id ?? uid("fore");
   const base: Foreshadow = {
     id, novelId, title: input.title, description: "", plantedChapterId: null,
-    payoffChapterId: null, status: "planted", priority: "normal", expectedPayoff: "", notes: "", createdAt: now, updatedAt: now,
+    payoffChapterId: null, status: "planted", priority: "normal", expectedPayoff: "", notes: "",
+    plantedBeat: "", payoffBeat: "", createdAt: now, updatedAt: now,
   };
   const f: Foreshadow = { ...base, ...input, id, novelId };
   run(
-    `INSERT INTO foreshadows (id,novel_id,title,description,planted_chapter_id,payoff_chapter_id,status,priority,expected_payoff,notes,created_at,updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-    [f.id, f.novelId, f.title, f.description, f.plantedChapterId, f.payoffChapterId, f.status, f.priority, f.expectedPayoff, f.notes, keep?.createdAt ?? now, keep?.updatedAt ?? now],
+    `INSERT INTO foreshadows (id,novel_id,title,description,planted_chapter_id,payoff_chapter_id,status,priority,expected_payoff,planted_beat,payoff_beat,notes,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [f.id, f.novelId, f.title, f.description, f.plantedChapterId, f.payoffChapterId, f.status, f.priority, f.expectedPayoff, f.plantedBeat, f.payoffBeat, f.notes, keep?.createdAt ?? now, keep?.updatedAt ?? now],
   );
   return keep ? { ...f, createdAt: keep.createdAt, updatedAt: keep.updatedAt } : f;
 }
@@ -829,6 +875,88 @@ export function updateForeshadow(id: ID, data: Partial<Foreshadow>): Foreshadow 
 
 export function deleteForeshadow(id: ID): void {
   run("DELETE FROM foreshadows WHERE id = ?", [id]);
+}
+
+/* ============================== 章节插图（独立图层） ============================== */
+
+function illustrationFromRow(r: Row): Illustration {
+  return {
+    id: s(r.id),
+    novelId: s(r.novel_id),
+    chapterId: r.chapter_id ? s(r.chapter_id) : null,
+    kind: "scene",
+    prompt: s(r.prompt),
+    negativePrompt: s(r.negative_prompt),
+    model: s(r.model),
+    baseUrl: s(r.base_url),
+    width: n(r.width, 1024),
+    height: n(r.height, 1024),
+    fileName: s(r.file_name),
+    status: s(r.status, "ready") === "failed" ? "failed" : "ready",
+    error: s(r.error),
+    sourceText: s(r.source_text),
+    createdAt: s(r.created_at),
+    updatedAt: s(r.updated_at),
+  };
+}
+
+export function listIllustrations(novelId: ID, chapterId?: ID | null): Illustration[] {
+  const rows = chapterId
+    ? all<Row>(
+        "SELECT * FROM illustrations WHERE novel_id = ? AND chapter_id = ? ORDER BY created_at DESC",
+        [novelId, chapterId],
+      )
+    : all<Row>("SELECT * FROM illustrations WHERE novel_id = ? ORDER BY created_at DESC", [novelId]);
+  return rows.map(illustrationFromRow);
+}
+
+export function getIllustration(id: ID): Illustration | undefined {
+  const row = get<Row>("SELECT * FROM illustrations WHERE id = ?", [id]);
+  return row ? illustrationFromRow(row) : undefined;
+}
+
+export function createIllustration(input: {
+  id?: ID;
+  novelId: ID;
+  chapterId: ID | null;
+  prompt: string;
+  negativePrompt?: string;
+  model: string;
+  baseUrl: string;
+  width: number;
+  height: number;
+  fileName: string;
+  sourceText: string;
+}): Illustration {
+  const now = nowIso();
+  const id = input.id ?? uid("ill");
+  run(
+    `INSERT INTO illustrations (id,novel_id,chapter_id,kind,prompt,negative_prompt,model,base_url,width,height,file_name,status,error,source_text,created_at,updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [
+      id,
+      input.novelId,
+      input.chapterId,
+      "scene",
+      input.prompt,
+      input.negativePrompt ?? "",
+      input.model,
+      input.baseUrl,
+      input.width,
+      input.height,
+      input.fileName,
+      "ready",
+      "",
+      input.sourceText,
+      now,
+      now,
+    ],
+  );
+  return getIllustration(id)!;
+}
+
+export function deleteIllustration(id: ID): void {
+  run("DELETE FROM illustrations WHERE id = ?", [id]);
 }
 
 /* ============================== 世界公理（涌现） ============================== */
@@ -1127,6 +1255,8 @@ export function applyEmergenceEventEffects(id: ID): EmergenceEffectResult {
     return { event, applied: [], skipped: [], digested: 0 };
   }
   const characters = listCharacters(event.novelId);
+  // 回写要落章号：认知/记忆/关系债都记「从第几章开始成立」，写作上下文才能按章过滤。
+  const chapterIndexOf = event.chapterId ? chapterOrderIndexMap(event.novelId).get(event.chapterId) ?? null : null;
   const applied: { characterId: ID; name: string }[] = [];
   const skipped: string[] = [];
   let digested = 0;
@@ -1145,12 +1275,13 @@ export function applyEmergenceEventEffects(id: ID): EmergenceEffectResult {
       if (effect.state?.trim()) patchData.currentState = effect.state.trim();
       if (effect.goal?.trim()) patchData.goals = effect.goal.trim();
       if (effect.cognition && effect.cognition.topic.trim() && effect.cognition.content.trim()) {
-        const entry = {
+        const entry: CognitionEntry = {
           id: uid("cog"),
           topic: effect.cognition.topic.trim(),
           content: effect.cognition.content.trim(),
           certainty: effect.cognition.certainty,
           note: event.title,
+          fromChapter: chapterIndexOf,
         };
         patchData.cognition = [...target.cognition.filter((item) => item.topic !== entry.topic), entry].slice(-40);
       }
@@ -1167,6 +1298,7 @@ export function applyEmergenceEventEffects(id: ID): EmergenceEffectResult {
           weight: Math.min(5, Math.max(1, Math.round(effect.memory.weight))),
           status: effect.memory.status ?? "active",
           note: effect.memory.note?.trim() ?? "",
+          fromChapter: chapterIndexOf,
         };
         if (!target.memories.some((item) => item.content === entry.content)) {
           // 记忆代谢：同层旧记忆降权并标为「已被重解释」；显式悬置的记忆保持悬置，
@@ -1192,6 +1324,7 @@ export function applyEmergenceEventEffects(id: ID): EmergenceEffectResult {
           content: effect.debt.content.trim(),
           weight: Math.min(5, Math.max(1, Math.round(effect.debt.weight))),
           status: effect.debt.status ?? "open",
+          fromChapter: existing?.fromChapter ?? chapterIndexOf,
         };
         patchData.debts = existing
           ? target.debts.map((debt) => (debt.id === existing.id ? entry : debt))
@@ -1780,6 +1913,7 @@ export function getSettings(): AppSettings {
     ...stored,
     defaultContext: { ...DEFAULT_APP_SETTINGS.defaultContext, ...(stored.defaultContext ?? {}) },
     models: unifyModelSettings(stored.models ?? DEFAULT_APP_SETTINGS.models),
+    image: { ...DEFAULT_APP_SETTINGS.image, ...(stored.image ?? {}) },
     aiPricing: { ...DEFAULT_APP_SETTINGS.aiPricing, ...(stored.aiPricing ?? {}) },
   };
   merged.defaultContext.contextBudget = Math.min(merged.defaultContext.contextBudget, MAX_CONTEXT_BUDGET);
@@ -1813,10 +1947,19 @@ export function saveSettings(patchIn: Partial<AppSettings>): AppSettings {
 
 /* ============================== AI 日志 ============================== */
 
+/** 写日志失败计数（本进程）：界面拿它做「这张账可能漏记」的提示，不装作完整。 */
+let aiLogFailures = 0;
+
+export function getAiLogFailures(): number {
+  return aiLogFailures;
+}
+
 export function addAiLog(input: {
   novelId?: ID | null;
   chapterId?: ID | null;
   feature: AiFeature;
+  /** 成本归因阶段；不传按 feature 自动推（见 lib/ai/stage.ts） */
+  stage?: AiStage;
   provider: string;
   model: string;
   cachedInputTokens?:number;
@@ -1829,11 +1972,17 @@ export function addAiLog(input: {
   promptPreview?: string;
   responsePreview?: string;
 }): void {
-  run(
-    `INSERT INTO ai_logs (id,novel_id,chapter_id,feature,provider,model,prompt_tokens,completion_tokens,latency_ms,status,error,prompt_preview,response_preview,created_at,cached_input_tokens,cache_reported_input_tokens)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    [uid("log"), input.novelId ?? null, input.chapterId ?? null, input.feature, input.provider, input.model, input.promptTokens ?? 0, input.completionTokens ?? 0, input.latencyMs ?? 0, input.status ?? "ok", input.error ?? "", (input.promptPreview ?? "").slice(0, 800), (input.responsePreview ?? "").slice(0, 800), nowIso(),input.cachedInputTokens??0,input.cacheReportedInputTokens??0],
-  );
+  try {
+    run(
+      `INSERT INTO ai_logs (id,novel_id,chapter_id,feature,stage,provider,model,prompt_tokens,completion_tokens,latency_ms,status,error,prompt_preview,response_preview,created_at,cached_input_tokens,cache_reported_input_tokens)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [uid("log"), input.novelId ?? null, input.chapterId ?? null, input.feature, input.stage ?? stageOfFeature(input.feature), input.provider, input.model, input.promptTokens ?? 0, input.completionTokens ?? 0, input.latencyMs ?? 0, input.status ?? "ok", input.error ?? "", (input.promptPreview ?? "").slice(0, 800), (input.responsePreview ?? "").slice(0, 800), nowIso(), input.cachedInputTokens ?? 0, input.cacheReportedInputTokens ?? 0],
+    );
+  } catch (error) {
+    // 记账失败不能把主流程带崩，但必须留痕：数字少一条比整次调用失败更隐蔽。
+    aiLogFailures += 1;
+    console.warn("[xxzztai] ai_logs 写入失败", error);
+  }
 }
 
 export function listAiLogs(limit = 50): AiLog[] {
@@ -1842,6 +1991,7 @@ export function listAiLogs(limit = 50): AiLog[] {
     novelId: r.novel_id ? s(r.novel_id) : null,
     chapterId: r.chapter_id ? s(r.chapter_id) : null,
     feature: s(r.feature) as AiFeature,
+    stage: resolveStage(r.stage, s(r.feature)),
     provider: s(r.provider),
     model: s(r.model),
     promptTokens: n(r.prompt_tokens),
@@ -1906,10 +2056,16 @@ export function getStats(): DashboardStats {
   const todayWords = n(get<{ v: number }>("SELECT COALESCE(words,0) AS v FROM word_snapshots WHERE date = ?", [today])?.v);
   const weekRows = all<Row>("SELECT date, words, ai_tokens FROM word_snapshots ORDER BY date DESC LIMIT 30");
   const weekWords = weekRows.slice(0, 7).reduce((acc, r) => acc + n(r.words), 0);
-  const aiCalls = n(get<{ v: number }>("SELECT COUNT(*) AS v FROM ai_logs")?.v);
-  const totals = tokenBucket("");
+  // 配图调用没有 token，单独计数；文本的调用数/费用把它排除，避免「N 次调用、0 token」的怪数字。
+  const aiCalls = n(get<{ v: number }>("SELECT COUNT(*) AS v FROM ai_logs WHERE feature != 'illustration'")?.v);
+  const totals = tokenBucket("WHERE feature != 'illustration'");
   const todayRange = localDayRange();
-  const todayAi = tokenBucket("WHERE created_at >= ? AND created_at < ?", [todayRange.start, todayRange.end]);
+  const todayAi = tokenBucket("WHERE feature != 'illustration' AND created_at >= ? AND created_at < ?", [todayRange.start, todayRange.end]);
+  const illustrations = n(get<{ v: number }>("SELECT COUNT(*) AS v FROM ai_logs WHERE feature = 'illustration' AND status = 'ok'")?.v);
+  const todayIllustrations = n(get<{ v: number }>(
+    "SELECT COUNT(*) AS v FROM ai_logs WHERE feature = 'illustration' AND status = 'ok' AND created_at >= ? AND created_at < ?",
+    [todayRange.start, todayRange.end],
+  )?.v);
   const aiTokens = totals.promptTokens + totals.completionTokens;
   const daily = weekRows
     .slice(0, 14)
@@ -1924,6 +2080,36 @@ export function getStats(): DashboardStats {
     else if (i > 0) break;
     cursor.setDate(cursor.getDate() - 1);
   }
+  // 阶段分布：只统计文本调用（配图无 token）。排序在后，保持稳定顺序由 UI 决定。
+  const stageRows = all<Row>(
+    `SELECT stage, COUNT(*) AS calls,
+            COALESCE(SUM(prompt_tokens),0) AS prompt_tokens,
+            COALESCE(SUM(completion_tokens),0) AS completion_tokens
+       FROM ai_logs WHERE feature != 'illustration' GROUP BY stage`,
+  );
+  const aiByStage: AiStageSpend[] = [];
+  for (const row of stageRows) {
+    const stage = resolveStage(row.stage, "");
+    const promptTokens = n(row.prompt_tokens);
+    const completionTokens = n(row.completion_tokens);
+    const existing = aiByStage.find((item) => item.stage === stage);
+    if (existing) {
+      // 同一 stage 的多行（回填把同阶段挤到一行，但理论上仍可能出现空值混排）合并计数。
+      existing.calls += n(row.calls);
+      existing.promptTokens += promptTokens;
+      existing.completionTokens += completionTokens;
+      existing.totalTokens = existing.promptTokens + existing.completionTokens;
+    } else {
+      aiByStage.push({
+        stage,
+        calls: n(row.calls),
+        promptTokens,
+        completionTokens,
+        totalTokens: promptTokens + completionTokens,
+      });
+    }
+  }
+  aiByStage.sort((left, right) => right.totalTokens - left.totalTokens || right.calls - left.calls);
   return {
     totalWords,
     todayWords,
@@ -1940,6 +2126,10 @@ export function getStats(): DashboardStats {
     todayPromptTokens: todayAi.promptTokens,
     todayCachedInputTokens:todayAi.cachedInputTokens,todayCacheReportedInputTokens:todayAi.cacheReportedInputTokens,
     todayCompletionTokens: todayAi.completionTokens,
+    illustrations,
+    todayIllustrations,
+    aiByStage,
+    aiLogFailures: getAiLogFailures(),
     aiPricing: getEffectiveAiPricing(),
     streakDays,
     daily,

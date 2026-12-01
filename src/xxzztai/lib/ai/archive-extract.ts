@@ -1,4 +1,5 @@
 import type { StoryArchive } from "@/lib/types";
+import { containsQuote, extractQuoteAnchors, stripQuoteAnchor } from "./quote";
 
 /** 档案提取的结构化结果（不含 id、章节等元数据）。 */
 export type ArchivePayload = Pick<
@@ -99,3 +100,54 @@ export function mergeManualArchive(manual: ArchivePayload, extracted: ArchivePay
 
 export const ARCHIVE_TRUNCATED_MESSAGE =
   "本章档案内容太多，模型输出被截断（已自动精简重试一次）。可以提高设置里的「单次输出上限」、换用输出额度更大的模型，或把这一章拆成两章后再提取。";
+
+/** 档案提取的锚句纪律（F3）：关键事实带 ≤40 字逐字锚句，commit 前逐字校验。 */
+export const ARCHIVE_ANCHOR_RULES =
+  "锚句纪律：人物状态、设定变动、时间线与伏笔里凡直接引用了正文原话或对话的关键事实，在该字段末尾附上一段不超过 40 字的逐字锚句，格式为【原文：…】，逐字照抄正文，不要改写、不要概括；概括或推断性的内容不要加锚句。";
+
+/**
+ * commit 前的锚句校验（F3 接入点 2）：
+ * 逐字段提取【原文：…】锚句，与本章正文做归一化逐字比对。
+ * - 校验通过：原样保留（体检会在档案过期后复验这段锚句）；
+ * - 校验失败：剥掉锚句标记，并落一条「锚句与正文不一致」冲突交作者裁决，不改档案事实本身。
+ */
+export function validateArchiveAnchors(payload: ArchivePayload, chapterPlainText: string): ArchivePayload {
+  const conflicts: ArchivePayload["conflicts"] = [...payload.conflicts];
+  const check = (value: string, subject: string): string => {
+    const anchors = extractQuoteAnchors(value);
+    if (!anchors.length) return value;
+    let result = value;
+    for (const anchor of anchors) {
+      if (containsQuote(chapterPlainText, anchor)) continue;
+      conflicts.push({
+        topic: `锚句与正文不一致：${subject}`,
+        detail: `档案里的锚句「${anchor}」未能在本章正文中逐字找到，可能是正文修改后的残留。请人工核对这个事实，再决定保留还是修改。`,
+        status: "pending" as const,
+      });
+      result = stripQuoteAnchor(result, anchor);
+    }
+    return result;
+  };
+  return {
+    ...payload,
+    chapterSummary: check(payload.chapterSummary, "本章摘要"),
+    characterStates: payload.characterStates.map((item) => ({
+      ...item,
+      state: check(item.state, item.name || "未命名角色"),
+      changes: check(item.changes, item.name || "未命名角色"),
+    })),
+    settingStates: payload.settingStates.map((item) => ({
+      ...item,
+      state: check(item.state, item.title || "未命名设定"),
+    })),
+    timeline: payload.timeline.map((item) => ({
+      ...item,
+      event: check(item.event, item.storyTime || "时间线"),
+    })),
+    foreshadows: payload.foreshadows.map((item) => ({
+      ...item,
+      note: check(item.note, item.title || "伏笔"),
+    })),
+    conflicts: conflicts.slice(0, 20),
+  };
+}

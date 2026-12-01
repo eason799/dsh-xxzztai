@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { validatePatch, sameFields } from "./schema";
+import { containsQuote } from "../quote";
 import type { Fields } from "./types";
 
 export const materialResultSchema=z.object({cards:z.array(z.object({
@@ -20,12 +21,14 @@ export function prepareMaterial(item:z.infer<typeof materialResultSchema>["cards
   if(matches.length>1)throw new Error("同名或别名对应多张卡片，请手动确认");
   const match=matches[0];
   const subjectNames=names(match?.fields??fields);
+  // 逐字校验失败的证据直接丢弃（F3 同口径），计数返回给回执，不静默吞掉。
   const evidence=item.evidence.flatMap(e=>{
     const source=sources.find(s=>s.id===e.sourceId);
-    if(!source?.text.includes(e.quote))return [];
+    if(!source?.text||!containsQuote(source.text,e.quote))return [];
     if(item.kind==="character"&&!subjectNames.some(name=>normalized(e.quote).includes(name)))return [];
     return [{...e,title:source.title,candidate:source.candidate}];
   });
+  const droppedEvidence=item.evidence.length-evidence.length;
   const identityKey=item.kind==="character"||item.kind==="location"?"name":"title";
   const patch:Fields={};
   for(const [key,value] of Object.entries(fields)) {
@@ -41,7 +44,7 @@ export function prepareMaterial(item:z.infer<typeof materialResultSchema>["cards
   }
   const supported=evidence.filter(e=>Object.hasOwn(patch,e.field));
   if(!match&&supported.length)patch[identityKey]=fields[identityKey];
-  return {kind:item.kind,targetId:match?.id??null,fields:patch,evidence:supported,title:String(match?.fields.name||match?.fields.title||fields.name||fields.title)};
+  return {kind:item.kind,targetId:match?.id??null,fields:patch,evidence:supported,droppedEvidence,title:String(match?.fields.name||match?.fields.title||fields.name||fields.title)};
 }
 
 export const MATERIAL_PROMPT=`你是小说资料整理员。依据正文提取有持续叙事价值的角色、关键地点、组织/物品/规则和明确伏笔，最多12项。只输出JSON {"cards":[{"kind":"character|location|world|foreshadow","fields":{},"evidence":[{"field":"对应字段名","sourceId":"来源id","quote":"直接支持该字段的正文原句"}]}]}；没有值得补充的资料时cards为空。名称或标题用于标识，其余字段各自需要直接证据；只有名字或只有旁观者动作的引文不足以支撑字段。摘录角色证据时包含其姓名或已有别名。

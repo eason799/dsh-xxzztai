@@ -87,6 +87,7 @@ export function SelectionToolbar({ editor, selection, onAskAi }: SelectionToolba
         type="button"
         className={cn(ACTION_CLASS, editor.isActive("bold") && "bg-accent-soft text-accent")}
         title={tr("加粗 (Ctrl/Cmd+B)")}
+        aria-label={tr("加粗 (Ctrl/Cmd+B)")}
         onMouseDown={run(() => editor.chain().focus().toggleBold().run())}
       >
         <Bold className="size-3.5" aria-hidden />
@@ -95,6 +96,7 @@ export function SelectionToolbar({ editor, selection, onAskAi }: SelectionToolba
         type="button"
         className={cn(ACTION_CLASS, editor.isActive("italic") && "bg-accent-soft text-accent")}
         title={tr("斜体 (Ctrl/Cmd+I)")}
+        aria-label={tr("斜体 (Ctrl/Cmd+I)")}
         onMouseDown={run(() => editor.chain().focus().toggleItalic().run())}
       >
         <Italic className="size-3.5" aria-hidden />
@@ -103,6 +105,7 @@ export function SelectionToolbar({ editor, selection, onAskAi }: SelectionToolba
         type="button"
         className={cn(ACTION_CLASS, editor.isActive("highlight") && "bg-accent-soft text-accent")}
         title={tr("高亮")}
+        aria-label={tr("高亮")}
         onMouseDown={run(() => editor.chain().focus().toggleHighlight().run())}
       >
         <Highlighter className="size-3.5" aria-hidden />
@@ -112,6 +115,7 @@ export function SelectionToolbar({ editor, selection, onAskAi }: SelectionToolba
         type="button"
         className={ACTION_CLASS}
         title={tr("复制选中文本")}
+        aria-label={tr("复制选中文本")}
         onMouseDown={run(() => {
           if (!selection.text) return;
           void navigator.clipboard?.writeText(selection.text).catch(() => undefined);
@@ -123,6 +127,7 @@ export function SelectionToolbar({ editor, selection, onAskAi }: SelectionToolba
         type="button"
         className={cn(ACTION_CLASS, "text-accent")}
         title={tr("把选中文本交给 AI")}
+        aria-label={tr("把选中文本交给 AI")}
         onMouseDown={run(onAskAi)}
       >
         <Sparkles className="size-3.5" aria-hidden />

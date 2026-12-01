@@ -31,6 +31,18 @@ export function formatWords(n: number): string {
   return String(n);
 }
 
+/**
+ * 精确字数（千分位，不取整到「万」）。
+ * 只在「明细与合计同屏」的地方用：formatWords 把 12,500 显示成 1.3 万，
+ * 四卷并排相加是 5.2 万，而全书合计显示 5.0 万 —— 两个数字都是四舍五入
+ * 的产物，却互相矛盾。凡是旁边有合计的行，一律用这个函数。
+ */
+export function formatWordsExact(n: number): string {
+  if (!Number.isFinite(n)) return "0";
+  const rounded = Math.max(0, Math.round(n));
+  return rounded.toLocaleString(getXxzztaiLocale() === "en" ? "en-US" : "zh-CN");
+}
+
 export function formatRelativeTime(iso?: string | null): string {
   if (!iso) return "—";
   const t = new Date(iso).getTime();

@@ -117,6 +117,7 @@ CREATE TABLE IF NOT EXISTS novels (
   word_goal INTEGER NOT NULL DEFAULT 1000000,
   target_chapters INTEGER NOT NULL DEFAULT 300,
   style_guide TEXT NOT NULL DEFAULT '',
+  illustration_style TEXT NOT NULL DEFAULT '',
   pov TEXT NOT NULL DEFAULT '',
   forbidden_words TEXT NOT NULL DEFAULT '[]',
   created_at TEXT NOT NULL,
@@ -214,6 +215,7 @@ CREATE TABLE IF NOT EXISTS characters (
   secrets TEXT NOT NULL DEFAULT '',
   arc TEXT NOT NULL DEFAULT '',
   speech_style TEXT NOT NULL DEFAULT '',
+  speech_profile TEXT NOT NULL DEFAULT '{}',
   self_narrative TEXT NOT NULL DEFAULT '',
   fear TEXT NOT NULL DEFAULT '',
   obsession TEXT NOT NULL DEFAULT '',
@@ -262,11 +264,33 @@ CREATE TABLE IF NOT EXISTS foreshadows (
   status TEXT NOT NULL DEFAULT 'planted',
   priority TEXT NOT NULL DEFAULT 'normal',
   expected_payoff TEXT NOT NULL DEFAULT '',
+  planted_beat TEXT NOT NULL DEFAULT '',
+  payoff_beat TEXT NOT NULL DEFAULT '',
   notes TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_foreshadows_novel ON foreshadows(novel_id, status);
+
+CREATE TABLE IF NOT EXISTS illustrations (
+  id TEXT PRIMARY KEY,
+  novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+  chapter_id TEXT REFERENCES chapters(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'scene',
+  prompt TEXT NOT NULL DEFAULT '',
+  negative_prompt TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  base_url TEXT NOT NULL DEFAULT '',
+  width INTEGER NOT NULL DEFAULT 1024,
+  height INTEGER NOT NULL DEFAULT 1024,
+  file_name TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'ready',
+  error TEXT NOT NULL DEFAULT '',
+  source_text TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_illustrations_novel ON illustrations(novel_id, chapter_id, created_at);
 
 ${EMERGENCE_SCHEMA}
 
@@ -354,6 +378,7 @@ CREATE TABLE IF NOT EXISTS ai_logs (
   novel_id TEXT,
   chapter_id TEXT,
   feature TEXT NOT NULL,
+  stage TEXT NOT NULL DEFAULT '',
   provider TEXT NOT NULL DEFAULT '',
   model TEXT NOT NULL DEFAULT '',
   prompt_tokens INTEGER NOT NULL DEFAULT 0,
@@ -607,6 +632,126 @@ const MIGRATIONS: ((db: DB) => void)[] = [
       created_at TEXT NOT NULL
     )`);
     db.exec("CREATE INDEX IF NOT EXISTS idx_artifacts_revision ON memory_artifacts(revision_id, kind)");
+  },
+  // v16：语言基因卡（F5）。角色说话的句式节奏、口头禅、禁说词与标志性小动作，
+  // 存 JSON；additive 加列，兼容已有数据库文件，旧角色读出空对象。
+  (db) => {
+    const columns = columnsOf(db, "characters");
+    if (!columns.has("speech_profile")) {
+      db.exec("ALTER TABLE characters ADD COLUMN speech_profile TEXT NOT NULL DEFAULT '{}'");
+    }
+  },
+  // v17：章纲分场从「地点字符串数组」升级为 ScenePlan[]；把旧数据就地补成结构化场景。
+  (db) => {
+    const rows = db.prepare("SELECT id, scenes FROM chapter_blueprints").all() as {
+      id: string; scenes: string | null;
+    }[];
+    const normalize = db.prepare("UPDATE chapter_blueprints SET scenes = ? WHERE id = ?");
+    for (const row of rows) {
+      let parsed: unknown = [];
+      try { parsed = row.scenes ? JSON.parse(row.scenes) : []; } catch { parsed = []; }
+      if (!Array.isArray(parsed)) parsed = [];
+      const scenes = (parsed as unknown[]).map((entry, index) => {
+        if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+          const scene = entry as Record<string, unknown>;
+          return {
+            id: typeof scene.id === "string" && scene.id ? scene.id : `scene_${index + 1}`,
+            title: typeof scene.title === "string" ? scene.title : "",
+            summary: typeof scene.summary === "string" ? scene.summary : "",
+            purpose: typeof scene.purpose === "string" ? scene.purpose : "",
+            characters: Array.isArray(scene.characters) ? scene.characters.map((c) => String(c)) : [],
+            location: typeof scene.location === "string" ? scene.location : "",
+            emotion: typeof scene.emotion === "string" ? scene.emotion : "",
+          };
+        }
+        const title = String(entry ?? "");
+        return {
+          id: `scene_${index + 1}`,
+          title,
+          summary: "",
+          purpose: "",
+          characters: [],
+          location: title,
+          emotion: "",
+        };
+      });
+      normalize.run(JSON.stringify(scenes), row.id);
+    }
+  },
+  // v18：档案抽取队列。章节定稿（status=done）即入队，宿主内串行抽取；
+  // 失败/中断的行留在表里可见、可重试，不会因为「作者忘了点提取」而永久缺账。
+  (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS archive_jobs (
+      id TEXT PRIMARY KEY,
+      novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+      chapter_id TEXT NOT NULL UNIQUE REFERENCES chapters(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'pending',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      error TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`);
+    db.exec("CREATE INDEX IF NOT EXISTS idx_archive_jobs_novel ON archive_jobs(novel_id, status)");
+  },
+  // v19：伏笔绑到章纲的具体节拍（目标 / 情节节点 / 分场 / 章末钩子原文）。
+  // 只存原文快照，不存下标——章纲改字后旧绑定会自然失配，界面上提示重绑即可。
+  (db) => {
+    const columns = new Set(
+      (db.prepare("PRAGMA table_info(foreshadows)").all() as { name: string }[]).map((row) => row.name),
+    );
+    if (!columns.has("planted_beat")) db.exec("ALTER TABLE foreshadows ADD COLUMN planted_beat TEXT NOT NULL DEFAULT ''");
+    if (!columns.has("payoff_beat")) db.exec("ALTER TABLE foreshadows ADD COLUMN payoff_beat TEXT NOT NULL DEFAULT ''");
+  },
+  // v20：正文按需配图。图片文件放在数据库同目录的 illustrations/ 下，
+  // 表里只存相对文件名；不把二进制塞进 DB，避免备份与查询被大 BLOB 拖慢。
+  (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS illustrations (
+      id TEXT PRIMARY KEY,
+      novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+      chapter_id TEXT REFERENCES chapters(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL DEFAULT 'scene',
+      prompt TEXT NOT NULL DEFAULT '',
+      negative_prompt TEXT NOT NULL DEFAULT '',
+      model TEXT NOT NULL DEFAULT '',
+      base_url TEXT NOT NULL DEFAULT '',
+      width INTEGER NOT NULL DEFAULT 1024,
+      height INTEGER NOT NULL DEFAULT 1024,
+      file_name TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'ready',
+      error TEXT NOT NULL DEFAULT '',
+      source_text TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`);
+    db.exec("CREATE INDEX IF NOT EXISTS idx_illustrations_novel ON illustrations(novel_id, chapter_id, created_at)");
+  },
+  // v21：插图比例可选 + 画风下沉到作品。已生成的插图都是 1024×1024 方形，
+  // 尺寸本来就记在 width/height 里，不需要回填；画风留空表示沿用全局默认。
+  (db) => {
+    const columns = columnsOf(db, "novels");
+    if (!columns.has("illustration_style")) {
+      db.exec("ALTER TABLE novels ADD COLUMN illustration_style TEXT NOT NULL DEFAULT ''");
+    }
+  },
+  // v22：成本账加阶段（规划/起草/打磨/审查/记忆/设定同步/配图/对话）。
+  // 存量行按 feature 回填同一套映射，避免「升级后旧数据全落 other」让分布图不可信；
+  // 映射写在 SQL 里是刻意的——迁移必须能独立跑完，不依赖 JS 侧的 feature 表。
+  (db) => {
+    const columns = columnsOf(db, "ai_logs");
+    if (!columns.has("stage")) {
+      db.exec("ALTER TABLE ai_logs ADD COLUMN stage TEXT NOT NULL DEFAULT ''");
+    }
+    db.exec(`UPDATE ai_logs SET stage = CASE
+      WHEN feature IN ('outline-novel','outline-volume','outline-chapter','imitate','titles','synopsis','emergence') THEN 'planning'
+      WHEN feature IN ('continue','expand') THEN 'draft'
+      WHEN feature IN ('polish','rewrite','deai','style-extract','style-merge') THEN 'polish'
+      WHEN feature IN ('diagnose','consistency-check','pacing') THEN 'review'
+      WHEN feature IN ('chapter-summary','chapter-sync','world-snapshot') THEN 'memory'
+      WHEN feature IN ('character-card','world-card','foreshadow-card','archive-extract') THEN 'entities'
+      WHEN feature = 'illustration' THEN 'illustration'
+      WHEN feature IN ('chat','custom') THEN 'conversation'
+      ELSE 'other' END
+      WHERE stage = ''`);
   },
 ];
 

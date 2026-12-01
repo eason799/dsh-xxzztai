@@ -20,7 +20,7 @@ import { apiPost, apiUrl, notifyDataChanged, useApi } from "@/lib/client/api";
 import { useT } from "@/lib/i18n";
 import type { ImportChapterDraft, Novel, SystemInfo } from "@/lib/types";
 import { countWords, formatWords } from "@/lib/ui/cn";
-import { downloadNovelExport } from "@/components/library/utils";
+import { saveNovelExport } from "@/components/library/utils";
 import type { NovelListResponse } from "@/components/library/types";
 import { BackupSection } from "./BackupSection";
 import { navigateAfterSaving, useEditorSaveGuard } from "@/lib/editor/navigation";
@@ -144,7 +144,7 @@ export function DataSection({ saveSettings }: { saveSettings: () => Promise<void
       const novel = await apiPost<Novel>("/api/demo", {});
       notifyDataChanged("novels");
       void novelsApi.refresh();
-      toast({ title: tr("示例作品已生成"), description: tr("《潮信》可以直接打开试写。"), tone: "success" });
+      toast({ title: tr("示例作品已生成"), description: tr("《雾港无灯》可以直接打开试写。"), tone: "success" });
       setDemoOpen(false);
       router.push(`/novel/${novel.id}`);
     } catch (cause) {
@@ -168,17 +168,39 @@ export function DataSection({ saveSettings }: { saveSettings: () => Promise<void
     });
   };
 
-  const exportNovels = async (novelIds: string[], format: "md" | "txt") => {
+  const exportNovels = async (novelIds: string[], format: "md" | "txt", pack?: "zip") => {
+    if (novelIds.length === 0) return;
     try {
       await saveGuard.flush();
-      novelIds.forEach((novelId) => downloadNovelExport(novelId, { format, scope: "book" }));
     } catch (cause) {
       toast({
         title: tr("无法导出作品"),
         description: cause instanceof Error ? cause.message : tr("请检查当前章节的保存状态。"),
         tone: "error",
       });
+      return;
     }
+    // 逐个导出并数失败数：批量里坏一部，不能让界面报"全部成功"
+    const failures: string[] = [];
+    let done = 0;
+    for (const novelId of novelIds) {
+      const title = novels.find((novel) => novel.id === novelId)?.title;
+      try {
+        await saveNovelExport(novelId, { format, scope: "book", title, pack });
+        done += 1;
+      } catch (cause) {
+        failures.push(cause instanceof Error ? cause.message : tr("请稍后再试"));
+      }
+    }
+    if (failures.length === 0) {
+      toast({ title: tr("已导出 {count} 部作品", { count: done }), tone: "success" });
+      return;
+    }
+    toast({
+      title: done > 0 ? tr("导出完成 {done} 部，{failed} 部失败", { done, failed: failures.length }) : tr("无法导出作品"),
+      description: failures[0],
+      tone: "error",
+    });
   };
 
   const copyDbPath = async () => {
@@ -236,6 +258,9 @@ export function DataSection({ saveSettings }: { saveSettings: () => Promise<void
           {" "}
           {tr("数据库包含明文 API Key，请妥善保管。")}
         </p>
+        <p className="mt-1.5 text-[12px] leading-6 text-ink-2">
+          {tr("插图不在数据库里：图片文件在数据库同目录的 illustrations/ 下，需整目录复制；JSON 备份只含文字，不含插图。")}
+        </p>
         <div className="mt-2.5 flex flex-wrap gap-2">
           <Button
             variant="secondary"
@@ -263,6 +288,15 @@ export function DataSection({ saveSettings }: { saveSettings: () => Promise<void
             onClick={() => void exportNovels(novels.map((novel) => novel.id), "md")}
           >
             {tr("导出全部作品（Markdown）")}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<RefreshCw className="size-3.5" />}
+            disabled={novels.length === 0}
+            onClick={() => void exportNovels(novels.map((novel) => novel.id), "md", "zip")}
+          >
+            {tr("导出全部作品（含插图 ZIP）")}
           </Button>
         </div>
       </Card>
@@ -309,6 +343,9 @@ export function DataSection({ saveSettings }: { saveSettings: () => Promise<void
                   </Button>
                   <Button variant="ghost" size="sm" onClick={() => void exportNovels([novel.id], "txt")}>
                     TXT
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => void exportNovels([novel.id], "md", "zip")}>
+                    ZIP
                   </Button>
                 </div>
               </li>
@@ -439,7 +476,7 @@ export function DataSection({ saveSettings }: { saveSettings: () => Promise<void
           {tr("危险区")}
         </h3>
         <p className="mt-1.5 text-[11.5px] leading-5 text-ink-3">
-          {tr("重新生成示例作品《潮信》：会新增一部演示用的作品与章节，不会删除你已有的内容。")}
+          {tr("重新生成示例作品《雾港无灯》：会新增一部演示用的作品与章节，不会删除你已有的内容。")}
         </p>
         <div className="mt-2.5 flex flex-wrap gap-2">
           <Button variant="danger" size="sm" icon={<RefreshCw className="size-3.5" />} onClick={() => setDemoOpen(true)}>
@@ -451,7 +488,7 @@ export function DataSection({ saveSettings }: { saveSettings: () => Promise<void
       <ConfirmDialog
         open={demoOpen}
         title={tr("重新生成示例作品")}
-        description={tr("会创建一部新的示例作品《潮信》，不影响现有作品。")}
+        description={tr("会创建一部新的示例作品《雾港无灯》，不影响现有作品。")}
         confirmText={tr("生成示例")}
         loading={demoLoading}
         onConfirm={() => void createDemo()}

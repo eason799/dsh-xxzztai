@@ -1,0 +1,48 @@
+import type { IllustrationAspect } from "@/lib/types";
+
+/**
+ * 插图比例 → 请求尺寸 + 构图描述。
+ *
+ * 只放三档常见尺寸：供应商能识别的方形 / 3:2 / 16:9。
+ * 具体服务不支持某一档时，错误原话会回到面板里，不在这里静默降级——
+ * 悄悄换尺寸比报错更糟：作者会以为选了 16:9，拿到的却是方图。
+ */
+export interface IllustrationSize {
+  width: number;
+  height: number;
+  /** 传给 /images/generations 的 size 字段 */
+  request: string;
+  /** 拼进提示词的构图句 */
+  composition: string;
+}
+
+export const ILLUSTRATION_SIZES: Record<IllustrationAspect, IllustrationSize> = {
+  "1:1": {
+    width: 1024,
+    height: 1024,
+    request: "1024x1024",
+    composition: "方形构图，主体占画面中部",
+  },
+  "3:2": {
+    width: 1536,
+    height: 1024,
+    request: "1536x1024",
+    composition: "横幅构图（横向约 3:2），主体与环境的横向关系清楚，背景留出空间",
+  },
+  "16:9": {
+    width: 1792,
+    height: 1024,
+    request: "1792x1024",
+    composition: "宽幅横幅（约 16:9），像一帧电影镜头，横向交代清楚主体与环境的关系",
+  },
+};
+
+export const DEFAULT_ILLUSTRATION_ASPECT: IllustrationAspect = "1:1";
+
+export function aspectOf(value: unknown): IllustrationAspect {
+  return value === "3:2" || value === "16:9" || value === "1:1" ? value : DEFAULT_ILLUSTRATION_ASPECT;
+}
+
+export function illustrationSize(value: unknown): IllustrationSize {
+  return ILLUSTRATION_SIZES[aspectOf(value)];
+}

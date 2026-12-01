@@ -1,5 +1,6 @@
 import { bad, handle, notFound, ok } from "@/lib/api-utils";
 import * as repo from "@/lib/repo";
+import { removeIllustrationFile } from "@/lib/illustrations/storage";
 import { isValidNovelWordGoal, MAX_NOVEL_WORD_GOAL } from "@/lib/novel-goal";
 import type { Novel } from "@/lib/types";
 import { NOVEL_STATUSES, pickEnum, pickFields, readBody, type FieldSpec } from "@/app/api/_lib/http";
@@ -18,6 +19,7 @@ const NOVEL_FIELDS: FieldSpec = {
   wordGoal: "num",
   targetChapters: "num",
   styleGuide: "str",
+  illustrationStyle: "str",
   pov: "str",
   forbiddenWords: "str[]",
 };
@@ -47,6 +49,8 @@ export const PATCH = handle<{ id: string }>(async (request, { params }) => {
 
 export const DELETE = handle<{ id: string }>(async (_request, { params }) => {
   if (!repo.getNovel(params.id)) return notFound("作品不存在");
+  const doomed = repo.listIllustrations(params.id);
   repo.deleteNovel(params.id);
+  await Promise.allSettled(doomed.map((item) => removeIllustrationFile(item.fileName)));
   return ok({ ok: true });
 });

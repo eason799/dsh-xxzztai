@@ -96,6 +96,38 @@ function mergeContext(current: ContextConfig, raw: unknown): ContextConfig {
   return next;
 }
 
+function mergeImage(current: AppSettings["image"], raw: unknown): AppSettings["image"] {
+  if (!isObject(raw)) throw new ApiError("image 必须是对象", 400);
+  const next: AppSettings["image"] = { ...current };
+  if (raw.baseUrl !== undefined) {
+    if (typeof raw.baseUrl !== "string") throw new ApiError("图像 Base URL 必须是字符串", 400);
+    const value = raw.baseUrl.trim().replace(/\/+$/, "");
+    if (!/^https?:\/\/\S+$/i.test(value)) throw new ApiError("图像 Base URL 必须是 http(s) 地址", 400);
+    next.baseUrl = value;
+  }
+  if (raw.model !== undefined) {
+    if (typeof raw.model !== "string") throw new ApiError("图像模型必须是字符串", 400);
+    const value = raw.model.trim();
+    if (!value) throw new ApiError("图像模型不能为空", 400);
+    next.model = value;
+  }
+  if (raw.style !== undefined) {
+    if (typeof raw.style !== "string") throw new ApiError("画风必须是字符串", 400);
+    next.style = raw.style.trim().slice(0, 2000);
+  }
+  if (raw.apiKey !== undefined) {
+    if (typeof raw.apiKey !== "string") throw new ApiError("图像 Key 必须是字符串", 400);
+    const value = raw.apiKey.trim();
+    // 空串 / 掩码串都表示「不修改」；要换 key 必须输入完整新值
+    if (value && !value.includes("****")) next.apiKey = value;
+  }
+  if (raw.autoInsert !== undefined) {
+    if (typeof raw.autoInsert !== "boolean") throw new ApiError("自动插入开关必须是布尔值", 400);
+    next.autoInsert = raw.autoInsert;
+  }
+  return next;
+}
+
 function mergeModels(current: Models, raw: unknown): Models {
   if (!isObject(raw)) throw new ApiError("models 必须是对象", 400);
   const next: Models = { chat: { ...current.chat }, prose: { ...current.prose } };
@@ -223,6 +255,7 @@ export function buildSettingsPatch(current: AppSettings, body: Json): Partial<Ap
     patch.modelThinking=next;
   }
   if (body.models !== undefined) patch.models = mergeModels(current.models, body.models);
+  if (body.image !== undefined) patch.image = mergeImage(current.image, body.image);
   if (body.customAgent !== undefined) patch.customAgent = mergeCustomAgent(current.customAgent, body.customAgent);
   if (body.agentOverrides !== undefined) {
     patch.agentOverrides = mergeAgentOverrides(current.agentOverrides, body.agentOverrides);

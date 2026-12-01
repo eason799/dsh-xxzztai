@@ -108,6 +108,13 @@ export function openWorkspace(novel: Novel, request: AgentRequest, config: Conte
     const normalize = (value: string) => value.normalize("NFKC").trim().toLowerCase()
     const term = normalize(query ?? "")
     const rows = kind === "chapter" ? chapters.map(({ chapter }) => chapter) : cards(kind)
+    const chapterIndexOf = (id: string) => chapters.find(entry => entry.chapter.id === id)?.index
+    /** 当前章节之后的章节只在目录里标出来，不当作本章已知的资料。 */
+    const isAfterCurrent = (id: string) => {
+      if (kind !== "chapter" || chapterIndex === null) return false
+      const at = chapterIndexOf(id)
+      return at !== undefined && at > chapterIndex
+    }
     const matches = rows.flatMap(row => {
       const title = "name" in row ? row.name : row.title
       const aliases = "aliases" in row ? row.aliases : []
@@ -115,11 +122,17 @@ export function openWorkspace(novel: Novel, request: AgentRequest, config: Conte
       return [{
         id: row.id, title, aliases: aliases.slice(0, 5),
         ...("volumeId" in row ? { volumeId: row.volumeId, orderIndex: row.orderIndex, words: row.wordCount } : {}),
+        ...(isAfterCurrent(row.id) ? { afterCurrent: true } : {}),
         ...("identity" in row ? { summary: row.identity.slice(0, 150) }
           : "summary" in row ? { summary: row.summary.slice(0, 150) } : {}),
       }]
     })
-    return { items: matches.slice(offset, offset + limit), total: matches.length, nextOffset: offset + limit < matches.length ? offset + limit : null }
+    const later = matches.filter(match => "afterCurrent" in match).length
+    return {
+      items: matches.slice(offset, offset + limit), total: matches.length,
+      ...(later ? { afterCurrentCount: later, note: "标了 afterCurrent 的是当前章节之后的正文，只能当作后文参考，不要当成这一章已经发生或角色已知的事。" } : {}),
+      nextOffset: offset + limit < matches.length ? offset + limit : null,
+    }
   }
 
   function readPage({ kind, id, offset, limit, field }: z.infer<typeof readSchema>): Fields {
@@ -136,6 +149,16 @@ export function openWorkspace(novel: Novel, request: AgentRequest, config: Conte
       if (row) materials.set(`archive:${id}`, row)
     } else {
       row = read(kind, id)
+    }
+    /**
+     * 章节正文不设读取上界：作者要核对全书走向时确实需要翻后文。
+     * 但后文必须是「带标注的后文」——读到当前章节之后的章节时显式标出来，
+     * 免得模型把结局当成这一章的事实写进续写与人物认知。
+     */
+    let afterCurrent = false
+    if (row && kind === "chapter") {
+      const at = chapters.find(entry => entry.chapter.id === id)?.index
+      afterCurrent = at !== undefined && chapterIndex !== null && at > chapterIndex && !mentioned("chapter", id)
     }
     if (!row) return { kind, id, missing: true,
       ...(["blueprint", "outline", "volume-outline"].includes(kind) ? { canWrite: true } : {}) }
@@ -167,7 +190,9 @@ export function openWorkspace(novel: Novel, request: AgentRequest, config: Conte
       if (readThrough < content.length) { page.nextOffset = readThrough; page.truncated = true }
       else { page.nextOffset = null; page.truncated = false }
     }
-    return page
+    return afterCurrent
+      ? { ...page, afterCurrent: true, notice: "这是当前章节之后的正文。可以用于核对后文走向，但不要把它当作这一章已经发生、或角色此刻已知的事；回答里引用时说明是后文。" }
+      : page
   }
 
   function outlineTitle(kind: EntityKind, id: string) {

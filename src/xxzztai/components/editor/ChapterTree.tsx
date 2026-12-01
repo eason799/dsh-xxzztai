@@ -12,7 +12,9 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  Search,
   Trash2,
+  X,
 } from "lucide-react";
 import {
   Button,
@@ -41,6 +43,8 @@ interface ChapterTreeProps {
   currentVolumeId?: string | null;
   actions: TreeActions;
   onSelectChapter: (chapterId: string) => void;
+  /** 每章待审的正文改动处数：章行尾打点，状态句挂行按钮的 description */
+  pendingCounts?: Record<string, number>;
 }
 
 type PromptState =
@@ -96,6 +100,7 @@ export function ChapterTree({
   currentVolumeId = null,
   actions,
   onSelectChapter,
+  pendingCounts,
 }: ChapterTreeProps) {
   const tr = useT();
   const [collapsed, setCollapsed] = useLocalStorageState<Record<string, boolean>>(
@@ -107,6 +112,8 @@ export function ChapterTree({
   const [prompt, setPrompt] = React.useState<PromptState | null>(null);
   const [confirm, setConfirm] = React.useState<ConfirmState | null>(null);
   const [busy, setBusy] = React.useState(false);
+  /** 章名搜索：长书（50+ 章）靠滚动找章不现实；过滤期间拖拽与上下移停用，见下 */
+  const [query, setQuery] = React.useState("");
   const [drop, setDrop] = React.useState<DropTarget | null>(null);
   const [draggingId, setDraggingId] = React.useState<string | null>(null);
   const activeRef = React.useRef<HTMLButtonElement | null>(null);
@@ -209,6 +216,42 @@ export function ChapterTree({
   const totalChapters = volumes.reduce((sum, volume) => sum + volume.chapters.length, 0) + looseChapters.length;
   const isEmpty = !loading && totalChapters === 0 && volumes.length === 0;
 
+  /* ---------------- 章名搜索 ----------------
+   * 只按章名过滤，不搜正文（正文搜索在 ⌘K 面板里）。
+   * 过滤期间：卷一律展开、拖拽手柄换成静态图标、上下移变灰 ——
+   * 因为过滤后的行号不是真实 orderIndex，拖着排序会落错位置。
+   */
+  const keyword = query.trim().toLocaleLowerCase();
+  const filtering = keyword.length > 0;
+  const matchesTitle = (chapter: Chapter): boolean => (chapter.title || "").toLocaleLowerCase().includes(keyword);
+  const matchedVolumes = filtering
+    ? volumes
+        .map((volume) => {
+          const hits = volume.chapters.filter(matchesTitle);
+          return { volume, chapters: descending ? [...hits].reverse() : hits };
+        })
+        .filter((entry) => entry.chapters.length > 0)
+    : [];
+  const matchedLoose = filtering ? looseChapters.filter(matchesTitle) : [];
+  const matchCount = filtering
+    ? matchedVolumes.reduce((sum, entry) => sum + entry.chapters.length, 0) + matchedLoose.length
+    : 0;
+
+  /** 命中片段高亮：只影响显示，不改章名本身 */
+  const renderTitle = (title: string): React.ReactNode => {
+    const text = title || tr("未命名章节");
+    if (!filtering) return text;
+    const at = text.toLocaleLowerCase().indexOf(keyword);
+    if (at < 0) return text;
+    return (
+      <>
+        {text.slice(0, at)}
+        <mark className="rounded-[2px] bg-accent-soft px-0.5 text-accent">{text.slice(at, at + keyword.length)}</mark>
+        {text.slice(at + keyword.length)}
+      </>
+    );
+  };
+
   // 当前章节滚进可视区（切章/树刷新后）
   React.useEffect(() => {
     activeRef.current?.scrollIntoView({ block: "nearest" });
@@ -305,13 +348,15 @@ export function ChapterTree({
       {
         label: tr("上移"),
         icon: <ArrowUp className="size-3.5" />,
-        disabled: descending || index <= 0,
+        disabled: filtering || descending || index <= 0,
+        hint: filtering ? tr("搜索中") : undefined,
         onSelect: () => void moveChapter(chapter, -1),
       },
       {
         label: tr("下移"),
         icon: <ArrowDown className="size-3.5" />,
-        disabled: descending || index < 0 || index >= siblings.length - 1,
+        disabled: filtering || descending || index < 0 || index >= siblings.length - 1,
+        hint: filtering ? tr("搜索中") : undefined,
         onSelect: () => void moveChapter(chapter, 1),
       },
     ];
@@ -341,7 +386,9 @@ export function ChapterTree({
 
   const renderChapterRow = (chapter: Chapter, siblings: Chapter[], index: number): React.ReactNode => {
     const active = chapter.id === currentChapterId;
-    const showLine = !descending && drop?.kind === "chapter" && drop.volumeId === chapter.volumeId && drop.insertAt === index;
+    const pendingCount = pendingCounts?.[chapter.id] ?? 0;
+    const locked = descending || filtering;
+    const showLine = !locked && drop?.kind === "chapter" && drop.volumeId === chapter.volumeId && drop.insertAt === index;
     return (
       <div
         key={chapter.id}
@@ -349,7 +396,7 @@ export function ChapterTree({
         data-index={index}
         data-volume-id={chapter.volumeId ?? ""}
         onDragOver={(event) => {
-          if (descending) return;
+          if (locked) return;
           if (dragRef.current?.kind !== "chapter") return;
           event.preventDefault();
           const rect = event.currentTarget.getBoundingClientRect();
@@ -357,7 +404,7 @@ export function ChapterTree({
           rememberDrop({ kind: "chapter", volumeId: chapter.volumeId, insertAt });
         }}
         onDrop={(event) => {
-          if (descending) return;
+          if (locked) return;
           if (dragRef.current?.kind !== "chapter") return;
           event.preventDefault();
           const rect = event.currentTarget.getBoundingClientRect();
@@ -371,7 +418,7 @@ export function ChapterTree({
           draggingId === chapter.id && "opacity-50",
         )}
       >
-        {descending ? (
+        {locked ? (
           <span className="flex items-center px-0.5 text-ink-4/40" aria-hidden>
             <GripVertical className="size-3.5" />
           </span>
@@ -393,6 +440,7 @@ export function ChapterTree({
           ref={active ? activeRef : undefined}
           onClick={() => onSelectChapter(chapter.id)}
           onDoubleClick={() => setPrompt({ kind: "rename-chapter", chapter })}
+          aria-describedby={pendingCount ? `xz-sr-ch-${chapter.id}` : undefined}
           className="flex min-w-0 flex-1 items-center gap-2 rounded-sm px-1 py-[7px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
           title={tr("{title} · {status} · 双击重命名", {
             title: chapter.title || tr("未命名章节"),
@@ -409,9 +457,18 @@ export function ChapterTree({
               active ? "font-medium text-accent" : "text-ink-2",
             )}
           >
-            {chapter.title || tr("未命名章节")}
+            {renderTitle(chapter.title)}
           </span>
+          {pendingCount ? (
+            <span className="size-1.5 shrink-0 rounded-full bg-accent" aria-hidden />
+          ) : null}
         </button>
+        {/* 状态句放在按钮外：按钮内的文字会并进可访问名，名字必须只有章名 */}
+        {pendingCount ? (
+          <span id={`xz-sr-ch-${chapter.id}`} className="sr-only">
+            {tr("{n} 处待审改动", { n: pendingCount })}
+          </span>
+        ) : null}
         <span className="shrink-0 pl-0.5 pr-1 text-[10.5px] tabular-nums text-ink-4">
           {chapter.wordCount > 0 ? formatWords(chapter.wordCount) : ""}
         </span>
@@ -654,6 +711,47 @@ export function ChapterTree({
         </div>
       </div>
 
+      {/* 章名搜索：有章节才出现，空书架不占位置 */}
+      {isEmpty ? null : (
+        <div className="border-b border-line px-2 py-1.5">
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-ink-4"
+              aria-hidden
+            />
+            <input
+              type="text"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setQuery("");
+              }}
+              aria-label={tr("在目录里搜索章节")}
+              placeholder={tr("搜索章名…")}
+              className="h-7 w-full rounded-sm border border-line bg-surface-2 pl-7 pr-7 text-[12px] text-ink placeholder:text-ink-4 focus-visible:border-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
+            />
+            {filtering ? (
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                aria-label={tr("清空搜索")}
+                className="absolute right-1 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-sm text-ink-4 transition-colors hover:bg-surface hover:text-ink"
+              >
+                <X className="size-3.5" aria-hidden />
+              </button>
+            ) : null}
+          </div>
+          {filtering ? (
+            <p className="mt-1 px-1 text-[10.5px] tabular-nums text-ink-3" role="status">
+              {tr("命中 {count} 章", { count: matchCount })}
+              {matchCount > 0 ? (
+                <span className="ml-1 text-ink-4">{tr("· 搜索时不能调整顺序")}</span>
+              ) : null}
+            </p>
+          ) : null}
+        </div>
+      )}
+
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-1.5 py-2">
         {loading ? (
           <div className="space-y-1.5 px-1 py-1">
@@ -683,6 +781,50 @@ export function ChapterTree({
                 </div>
               }
             />
+          </div>
+        ) : filtering ? (
+          <div className="space-y-1">
+            {matchCount === 0 ? (
+              <div className="px-2 py-6 text-center">
+                <p className="text-[12px] text-ink-2">{tr("没有匹配的章节")}</p>
+                <p className="mt-1 text-[11px] leading-5 text-ink-3">
+                  {tr("换个更短的词，或者清空搜索看全部目录。")}
+                </p>
+                <Button variant="ghost" size="sm" className="mt-2" onClick={() => setQuery("")}>
+                  {tr("清空搜索")}
+                </Button>
+              </div>
+            ) : (
+              <>
+                {(descending ? [...matchedVolumes].reverse() : matchedVolumes).map(({ volume, chapters }) => (
+                  <div key={volume.id} className="mb-1">
+                    <div className="flex items-center gap-1.5 px-1 py-1.5">
+                      <span className="min-w-0 truncate text-[12px] font-semibold text-ink-2">{volume.title}</span>
+                      <span className="ml-auto shrink-0 text-[10.5px] tabular-nums text-ink-4">
+                        {tr("{count} 章", { count: chapters.length })}
+                      </span>
+                    </div>
+                    <div className="space-y-0.5 border-l border-line/70 pl-1.5">
+                      {chapters.map((chapter, index) => renderChapterRow(chapter, chapters, index))}
+                    </div>
+                  </div>
+                ))}
+                {matchedLoose.length > 0 ? (
+                  <div className="mb-1 mt-2">
+                    <div className="flex items-center gap-1.5 px-1 py-1.5">
+                      <FolderOpen className="size-3 shrink-0 text-ink-4" aria-hidden />
+                      <span className="truncate text-[12px] font-semibold text-ink-2">{tr("未分卷")}</span>
+                      <span className="ml-auto shrink-0 text-[10.5px] tabular-nums text-ink-4">
+                        {tr("{count} 章", { count: matchedLoose.length })}
+                      </span>
+                    </div>
+                    <div className="space-y-0.5 border-l border-line/70 pl-1.5">
+                      {matchedLoose.map((chapter, index) => renderChapterRow(chapter, matchedLoose, index))}
+                    </div>
+                  </div>
+                ) : null}
+              </>
+            )}
           </div>
         ) : (
           <>

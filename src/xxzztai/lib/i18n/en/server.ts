@@ -275,7 +275,6 @@ export const server: Record<string, TranslateValue> = {
   "父级设定不存在或不属于该作品": "Parent entry not found in this book",
   "父级设定不能是自身": "An entry cannot be its own parent",
   "示例作品创建失败": "Failed to create the sample book",
-  "章节不存在或不属于该作品": "Chapter not found in this book",
   "章节标题不能为空": "Chapter title is required",
   "缺少 file 字段": "Missing file field",
   "缺少查询参数 novelId": "Missing query parameter novelId",
@@ -308,7 +307,6 @@ export const server: Record<string, TranslateValue> = {
   "已有同名待审阅候选，请读取候选后使用其 ID 修改": "A draft with that name exists. Read it and use its ID to update it.",
   "请对当前章节使用 append 模式": "Use append mode on the current chapter.",
   "请对当前章节使用 selection 模式": "Use selection mode on the current chapter.",
-  "修改前请先读取目标对象": "Read the target before making changes.",
   "删除前请先读取目标对象": "Read the target before deleting it.",
   "模型没有给出下一步操作": "The model did not provide a reply or a next step.",
   "改写整章前请按 nextOffset 读完正文": "Read the entire chapter using nextOffset before rewriting it.",
@@ -352,7 +350,6 @@ export const server: Record<string, TranslateValue> = {
   "请稍后刷新": "try again later",
   "官方价格页面暂不可用": "The official pricing page is unavailable",
   "已有单价保持不变": "the existing prices are unchanged",
-  "请求体过大": "The request body is too large",
   "服务器内部错误，请稍后重试": "Something went wrong on the server. Try again shortly.",
   "ids必须是字符串数组": "ids must be an array of strings",
   "认知条目格式不正确：每条需要主题、内容与确信度（known/suspected/assumed）":
@@ -362,6 +359,9 @@ export const server: Record<string, TranslateValue> = {
   "chapterId 必须是字符串或 null": "chapterId must be a string or null",
   "导出分卷需要提供 id（卷 ID）": "Exporting a volume requires an id (the volume ID)",
   "导出单章需要提供 id（章节 ID）": "Exporting a chapter requires an id (the chapter ID)",
+  "pack 仅支持 zip": "pack only supports zip",
+  "含插图打包只支持 Markdown": "Illustration packaging is only available for Markdown",
+  "这本书在所选范围内还没有可打包的插图": "This book has no illustrations to package in the selected scope",
   "chapters 必须是非空数组": "chapters must be a non-empty array",
   "章节格式不正确": "Malformed chapter entry",
   "没有可导入的章节内容": "No chapter text to import",
@@ -381,4 +381,34 @@ export const server: Record<string, TranslateValue> = {
   "正文不足 200 字，先写满再校准章纲": "The prose is under 200 words. Write more before syncing the outline.",
   "复核结论不合法": "The review verdict is invalid",
   "上下文预算必须是非负数字": "The context budget must be a non-negative number",
+  // F5 语言基因卡的请求体校验（app/api/characters）。
+  "语言基因格式不正确：口头禅与禁说词必须是字符串数组":
+    "Invalid speech profile: catchphrases and forbidden words must be arrays of strings",
+  // P0-1 开写前对账卡（lib/ai/chapter-ledger）。
+  "取自《{title}》末": "From the end of \"{title}\"",
+  "本章之前没有可用状态，终态不注入": "No usable state before this chapter; the final state is not injected",
+  "本书还没有档案，先按角色卡当前状态写作": "This book has no archives yet; write from the character card's current state",
+  "先按角色卡上的当前状态写作，写完再补档案":
+    "Write from the character card's current state for now, then add the archive",
+  "写作起点": "Starting point",
+  "角色卡对 AI 隐藏，本章不注入": "Character card hidden from AI; not injected this chapter",
+  "第 {n} 章后才解锁，本章不注入": "Unlocks after chapter {n}; not injected this chapter",
+  "已 {age} 章未推进（{label}上限 {limit} 章）": "{age} chapters without progress (limit {limit}, {label})",
+  "待裁决：{topic}": "Awaiting a ruling: {topic}",
+  "{certainty}：本章起生效，可以让他说出来或露出来":
+    "{certainty}: takes effect this chapter — it may show or be said on stage",
+  "第 {n} 章才获知，本章不得提前用": "Only learned in chapter {n}; must not be used early",
+  "{count} 条状态不进提示词": "{count} state rows kept out of the prompt",
+  "占位式（在场/被牵动）或抄自角色卡全书终态":
+    "Placeholder (present / affected) or copied from the card's final state",
+  "只有失败的抽取可以重试": "Only failed extractions can be retried",
+  // 图像设置校验。
+  "image 必须是对象": "image must be an object",
+  "图像 Base URL 必须是字符串": "Image Base URL must be a string",
+  "图像 Base URL 必须是 http(s) 地址": "Image Base URL must be an http(s) URL",
+  "图像模型必须是字符串": "Image model must be a string",
+  "图像模型不能为空": "Image model cannot be empty",
+  "画风必须是字符串": "Style must be a string",
+  "图像 Key 必须是字符串": "Image key must be a string",
+  "自动插入开关必须是布尔值": "Auto-insert setting must be a boolean",
 }

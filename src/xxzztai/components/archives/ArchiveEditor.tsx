@@ -10,11 +10,14 @@ import * as React from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button, Input, Sheet, Textarea, useToast } from "@/components/ui/kit";
 import { apiPost, notifyDataChanged } from "@/lib/client/api";
+import { ARCHIVE_CLAIM_LABEL } from "@/lib/types";
 import type {
+  ArchiveClaim,
   ArchiveConflict,
   Chapter,
   CharacterState,
   LedgerEntry,
+  SettingState,
   StoryArchive,
   TimelineEntry,
 } from "@/lib/types";
@@ -24,7 +27,7 @@ import { cn } from "@/lib/ui/cn";
 interface ArchiveDraft {
   chapterSummary: string;
   characterStates: CharacterState[];
-  settingStates: { title: string; state: string }[];
+  settingStates: SettingState[];
   ledger: LedgerEntry[];
   timeline: TimelineEntry[];
   foreshadows: { title: string; status: string; note: string }[];
@@ -43,6 +46,8 @@ function toDraft(archive: StoryArchive): ArchiveDraft {
   };
 }
 
+const CLAIM_OPTIONS: ArchiveClaim[] = ["body_fact", "author_setting", "speculation", "plan"];
+
 function RowsEditor<T>({
   rows,
   onChange,
@@ -50,6 +55,7 @@ function RowsEditor<T>({
   createRow,
   addLabel,
   emptyText,
+  claim,
 }: {
   rows: T[];
   onChange: (rows: T[]) => void;
@@ -57,6 +63,13 @@ function RowsEditor<T>({
   createRow: () => T;
   addLabel: string;
   emptyText: string;
+  /** 每行的「依据」下拉：谁写了这条、它算不算已成立 */
+  claim?: {
+    label: string;
+    hint: string;
+    of: (row: T) => ArchiveClaim | undefined;
+    set: (row: T, claim: ArchiveClaim) => T;
+  };
 }) {
   const tr = useT();
 
@@ -94,6 +107,26 @@ function RowsEditor<T>({
               />
             ))}
           </div>
+          {claim ? (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <select
+                aria-label={claim.label}
+                value={claim.of(row) ?? "body_fact"}
+                onChange={(event) => {
+                  const next = event.target.value as ArchiveClaim;
+                  onChange(rows.map((item, rowIndex) => (rowIndex === index ? claim.set(item, next) : item)));
+                }}
+                className="h-7 rounded-xs border border-line bg-surface px-1.5 text-[11.5px] text-ink-2 outline-none focus-visible:ring-1 focus-visible:ring-accent"
+              >
+                {CLAIM_OPTIONS.map((option) => (
+                  <option key={option} value={option}>
+                    {tr(ARCHIVE_CLAIM_LABEL[option])}
+                  </option>
+                ))}
+              </select>
+              <span className="text-[10.5px] text-ink-3">{claim.hint}</span>
+            </div>
+          ) : null}
         </div>
       ))}
       <Button variant="ghost" size="sm" icon={<Plus className="size-3.5" />} onClick={() => onChange([...rows, createRow()])}>
@@ -194,7 +227,7 @@ export function ArchiveEditor({
       <section className="space-y-2">
         <div>
           <h4 className="text-[14px] font-medium text-ink">{tr("角色档案")}</h4>
-          <p className="text-[11px] text-ink-3">{tr("角色名 · 本章结束时的状态 · 本章发生的变化")}</p>
+          <p className="text-[11px] text-ink-3">{tr("角色名 · 本章结束时的状态 · 本章发生的变化 · 这条状态的依据")}</p>
         </div>
         <RowsEditor<CharacterState>
           rows={draft.characterStates}
@@ -204,7 +237,13 @@ export function ArchiveEditor({
             { key: "state", label: tr("状态"), placeholder: tr("位置/伤势/心态") },
             { key: "changes", label: tr("变化"), placeholder: tr("本章发生了什么") },
           ]}
-          createRow={() => ({ name: "", state: "", changes: "" })}
+          claim={{
+            label: tr("这条状态的依据"),
+            hint: tr("推测与计划不算已成立事实：不进硬契约，注入时带标注。"),
+            of: (row) => row.claim,
+            set: (row, claim) => ({ ...row, claim }),
+          }}
+          createRow={() => ({ name: "", state: "", changes: "", claim: "body_fact" })}
           addLabel={tr("添加角色状态")}
           emptyText={tr("本章没有角色状态记录。")}
         />
@@ -213,16 +252,22 @@ export function ArchiveEditor({
       <section className="space-y-2">
         <div>
           <h4 className="text-[14px] font-medium text-ink">{tr("设定档案")}</h4>
-          <p className="text-[11px] text-ink-3">{tr("设定名 · 本章被推进或改变的部分")}</p>
+          <p className="text-[11px] text-ink-3">{tr("设定名 · 本章被推进或改变的部分 · 这条设定的依据")}</p>
         </div>
-        <RowsEditor<{ title: string; state: string }>
+        <RowsEditor<SettingState>
           rows={draft.settingStates}
           onChange={(settingStates) => setDraft({ ...draft, settingStates })}
           fields={[
             { key: "title", label: tr("设定名") },
             { key: "state", label: tr("本章状态") },
           ]}
-          createRow={() => ({ title: "", state: "" })}
+          claim={{
+            label: tr("这条设定的依据"),
+            hint: tr("推测与计划不算已成立事实：不进硬契约，注入时带标注。"),
+            of: (row) => row.claim,
+            set: (row, claim) => ({ ...row, claim }),
+          }}
+          createRow={() => ({ title: "", state: "", claim: "body_fact" })}
           addLabel={tr("添加设定状态")}
           emptyText={tr("本章没有设定变动记录。")}
         />

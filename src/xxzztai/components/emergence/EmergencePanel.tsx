@@ -491,7 +491,7 @@ function EventDialog({
           label={tr("事件标题")}
           value={draft.title}
           onChange={(event) => setDraft((prev) => ({ ...prev, title: event.target.value }))}
-          placeholder={tr("如：渡口出现第二只自取纸船")}
+          placeholder={tr("如：灯塔里出现第二只铃")}
         />
         <div className="grid grid-cols-2 gap-3">
           <Select
@@ -517,7 +517,7 @@ function EventDialog({
           hint={tr("用顿号或换行分隔，可留空")}
           value={draft.actors}
           onChange={(event) => setDraft((prev) => ({ ...prev, actors: event.target.value }))}
-          placeholder={tr("周晚、小满")}
+          placeholder={tr("沈砚、阿绫")}
         />
         <Textarea
           label={tr("事件经过")}
@@ -650,7 +650,7 @@ function AxiomDialog({
           label={tr("公理标题")}
           value={draft.title}
           onChange={(event) => setDraft((prev) => ({ ...prev, title: event.target.value }))}
-          placeholder={tr("如：潮信必须在涨潮前送达")}
+          placeholder={tr("如：九号那夜的灯是被人熄的")}
         />
         <Textarea
           label={tr("公理内容")}
@@ -1182,7 +1182,7 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
                 rows={2}
                 value={catalyst}
                 onChange={(event) => setCatalyst(event.target.value)}
-                placeholder={tr("想往哪个方向引？如：让税关和纸船的线撞上。留空则完全放开。")}
+                placeholder={tr("想往哪个方向引？如：让何九爷的账和父亲的日志撞上。留空则完全放开。")}
               />
               <div className="mt-2 flex items-center justify-between gap-2">
                 <p className="text-[11px] leading-4 text-ink-3">{tr("AI 只产出候选；是否纳入正典由你逐条裁决。")}</p>

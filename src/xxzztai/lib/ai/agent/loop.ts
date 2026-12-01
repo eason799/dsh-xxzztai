@@ -140,6 +140,7 @@ export async function* runTools(input: {
         const args = writeSchema.parse(raw)
         assertReason(args.reason, key)
         recovered(key)
+        let ignoredQuoteTotal = 0
         const items = args.items.map((value, index) => {
           const itemTitle = titleOf(value)
           const { kind, id } = (value && typeof value === "object" ? value : {}) as Fields
@@ -150,13 +151,15 @@ export async function* runTools(input: {
             if ((attempts.get(itemKey) ?? 0) >= 3) throw new Error("此项已多次失败，请核对后再继续")
             const item = itemSchema.parse(value)
             if (item.kind === "blueprint") sourceChapterId = item.sourceChapterId
-            const change = stageFields(item, args.reason, run, workspace, prior)
+            const { change, ignoredQuotes } = stageFields(item, args.reason, run, workspace, prior)
             step.targets ??= []
             if (!step.targets.some(entry => entry.changeId === change.id)) step.targets.push(target(change))
             recovered(itemKey)
+            ignoredQuoteTotal += ignoredQuotes.length
             const { changeId, changedFields, possiblyRemoved } = proposalReceipt(change)
             return { index: index + 1, kind: item.kind, title: change.title, ok: true as const, changeId, changedFields, evidence: change.evidence?.map(({ field, sourceId }) => ({ field, sourceId })),
-              ...(possiblyRemoved.length ? { possiblyRemoved: possiblyRemoved.slice(0, 3) } : {}) }
+              ...(possiblyRemoved.length ? { possiblyRemoved: possiblyRemoved.slice(0, 3) } : {}),
+              ...(ignoredQuotes.length ? { ignoredQuotes: ignoredQuotes.length, ignoredQuoteHint: `第 ${ignoredQuotes.length} 条引文未在原文中找到，已忽略` } : {}) }
           } catch (error) {
             const issue = toolError(error)
             if (sourceChapterId && issue.message === "请按 nextOffset 读完当前章正文，再生成章纲") {
@@ -172,9 +175,14 @@ export async function* runTools(input: {
         const accepted = items.length - failed.length
         if (failed.length) {
           step.status = accepted ? "partial" : "error"
-          step.detail = "{accepted} 项候选已准备，{failed} 项未完成"
-          step.detailValues = { accepted, failed: failed.length }
+          step.detail = ignoredQuoteTotal > 0
+            ? "{accepted} 项候选已准备，{failed} 项未完成；{count} 条引文未在原文中找到，已忽略"
+            : "{accepted} 项候选已准备，{failed} 项未完成"
+          step.detailValues = { accepted, failed: failed.length, ...(ignoredQuoteTotal > 0 ? { count: ignoredQuoteTotal } : {}) }
           step.issues = failed.map(item => ({ title: item.title, message: item.error.message, fields: item.error.fields }))
+        } else if (ignoredQuoteTotal > 0) {
+          step.detail = "候选已准备；{count} 条引文未在原文中找到，已忽略"
+          step.detailValues = { count: ignoredQuoteTotal }
         } else step.detail = "候选已准备，等待确认"
         return { ok: failed.length === 0, accepted, items, hint: "Retry only failed items after correcting their arguments. Candidates require author review." }
       }

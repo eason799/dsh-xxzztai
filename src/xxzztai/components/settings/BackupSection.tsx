@@ -9,6 +9,7 @@ import { useLocale, useT } from "@/lib/i18n"
 import { BACKUP_EXTENSION, MAX_BACKUP_FILE, type BackupImportResult, type BackupPreview } from "@/lib/backup-format"
 import { readBackupPreferences, writeBackupPreferences } from "@/lib/backup-preferences"
 import { xxzztaiPortal } from "@/lib/ui/portal"
+import { saveNovelExport } from "@/components/library/utils"
 import type { Novel } from "@/lib/types"
 
 interface BackupSectionProps {
@@ -72,6 +73,7 @@ export function BackupSection({ novels, saveSettings, refresh }: BackupSectionPr
   const [preview, setPreview] = React.useState<BackupPreview | null>(null)
   const [confirmRestore, setConfirmRestore] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
+  const [exportingImages, setExportingImages] = React.useState(false)
   const [error, setError] = React.useState("")
   const inFlight = React.useRef(false)
   const fileInput = React.useRef<HTMLInputElement>(null)
@@ -142,6 +144,44 @@ export function BackupSection({ novels, saveSettings, refresh }: BackupSectionPr
     })
   }
 
+  /**
+   * 备份 JSON 只含文字与设置，插图文件不进备份。
+   * 这里给一条"连图一起带走"的直路：逐部导出 Markdown + 插图 ZIP，
+   * 失败逐部计数——不让一部坏掉就报"全部成功"。
+   */
+  async function exportWithImages() {
+    const targets = scope === "all" ? novels.map(book => book.id) : selected
+    if (targets.length === 0) return
+    setExportingImages(true)
+    setError("")
+    try {
+      await flush()
+      const failures: string[] = []
+      let done = 0
+      for (const novelId of targets) {
+        const title = novels.find(book => book.id === novelId)?.title
+        try {
+          await saveNovelExport(novelId, { format: "md", scope: "book", title, pack: "zip" })
+          done += 1
+        } catch (cause) {
+          failures.push(cause instanceof Error ? cause.message : tr("请稍后再试"))
+        }
+      }
+      if (failures.length === 0) {
+        toast({ title: tr("已导出 {count} 部作品（含插图）", { count: done }), tone: "success" })
+        setDialog(null)
+        return
+      }
+      toast({
+        title: done > 0 ? tr("导出完成 {done} 部，{failed} 部失败", { done, failed: failures.length }) : tr("无法导出作品"),
+        description: failures[0],
+        tone: "error",
+      })
+    } finally {
+      setExportingImages(false)
+    }
+  }
+
   function importFile(mode: "preview" | "copy" | "restore") {
     if (!file || (mode !== "preview" && !preview)) return
     void processBackup(async () => {
@@ -201,6 +241,9 @@ export function BackupSection({ novels, saveSettings, refresh }: BackupSectionPr
       <Dialog open={dialog === "export"} onClose={close} title={tr("导出备份")} footer={
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="ghost" disabled={busy} onClick={close}>{tr("取消")}</Button>
+          <Button variant="secondary" loading={exportingImages} disabled={busy || novels.length === 0 || (scope === "books" && selected.length === 0)} onClick={() => void exportWithImages()}>
+            {tr("连同插图导出 ZIP")}
+          </Button>
           <Button loading={busy} disabled={scope === "books" && !selected.length} onClick={exportFile}>{tr("下载备份")}</Button>
         </div>
       }>
@@ -235,6 +278,9 @@ export function BackupSection({ novels, saveSettings, refresh }: BackupSectionPr
             </>
           )}
           {error ? <p role="alert" className="text-[12px] text-danger">{error}</p> : null}
+          <p className="rounded-md border border-dashed border-line px-2.5 py-2 text-[11.5px] leading-5 text-ink-3">
+            {tr("备份只含文字、资料与设置，不含插图文件。要连图一起带走，点下面的「连同插图导出 ZIP」：每部作品一本 Markdown，外加它全部插图。")}
+          </p>
         </div>
       </Dialog>
 

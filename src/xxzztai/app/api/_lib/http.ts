@@ -222,13 +222,24 @@ function nonEmptyString(value: unknown): boolean {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-/** cognition：topic/content 必填字符串、certainty 三档；note 可为空字符串 */
+/** 章号窗（fromChapter / untilChapter）：可缺省、可为 null；给了就必须是 ≥1 的整数。 */
+function invalidChapterWindow(item: Record<string, unknown>): boolean {
+  for (const key of ["fromChapter", "untilChapter"]) {
+    const value = item[key];
+    if (value === undefined || value === null || value === "") continue;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 1) return true;
+  }
+  return false;
+}
+
+/** cognition：topic/content 必填字符串、certainty 三档；note 可为空字符串；章号窗可选 */
 export function invalidCognition(value: unknown): boolean {
   if (!Array.isArray(value)) return true;
   return value.some(
     (item) => !isObject(item) ||
       !nonEmptyString(item.topic) || !nonEmptyString(item.content) ||
-      !COGNITION_CERTAINTIES.has(String(item.certainty)),
+      !COGNITION_CERTAINTIES.has(String(item.certainty)) ||
+      invalidChapterWindow(item),
   );
 }
 
@@ -247,6 +258,17 @@ export function invalidMemories(value: unknown): boolean {
 
 const DEBT_KINDS = new Set(Object.keys(RELATIONSHIP_DEBT_KIND_LABEL));
 const DEBT_STATUSES = new Set(Object.keys(RELATIONSHIP_DEBT_STATUS_LABEL));
+
+/** speechProfile：可选字段必须是字符串，口头禅 / 禁说词必须是字符串数组。 */
+export function invalidSpeechProfile(value: unknown): boolean {
+  if (!isObject(value)) return true;
+  const listInvalid = (item: unknown) => !Array.isArray(item) || item.some((entry) => typeof entry !== "string");
+  if (value.rhythm !== undefined && typeof value.rhythm !== "string") return true;
+  if (value.signatureAction !== undefined && typeof value.signatureAction !== "string") return true;
+  if (value.catchphrases !== undefined && listInvalid(value.catchphrases)) return true;
+  if (value.forbidden !== undefined && listInvalid(value.forbidden)) return true;
+  return false;
+}
 
 /** debts：target / kind / content / weight 必填，status 七选一 */
 export function invalidDebts(value: unknown): boolean {

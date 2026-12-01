@@ -510,7 +510,7 @@ try {
   ], { chapterId: repeated.id })
   assert.equal(shortDraft.incomplete, 1)
   assert.equal(shortDraft.changes[0].after.content, repeatedHtml + "<p>Short draft.</p>")
-  const cardImport = "【人物】\n周晚：渡口记账人。\n\n【地点】\n江尾渡：退潮时送信。\n\n这些是我整理的设定，按各自的类别帮我新建，不要漏项。"
+  const cardImport = "【人物】\n沈砚：回港寻铃的人。\n\n【地点】\n顺水堂：旧账房。\n\n这些是我整理的设定，按各自的类别帮我新建，不要漏项。"
   const importedCards = await agentRun(cardImport, [
     (messages, tools) => {
       const current = JSON.parse(messages.at(-1).content[0].text)
@@ -533,8 +533,8 @@ try {
     },
     tool("write", { items: [{ kind: "world", id: firstCard.id, fields: { summary: "Unauthorized update" } }] }),
     tool("write", { items: [{ kind: "blueprint", id: repeated.id, fields: { goal: "Unauthorized outline" } }] }),
-    tool("write", { items: [{ kind: "character", fields: { name: "周晚", identity: "渡口记账人" } }] }),
-    tool("write", { items: [{ kind: "location", fields: { name: "江尾渡", kind: "other", summary: "退潮时送信" } }] }),
+    tool("write", { items: [{ kind: "character", fields: { name: "沈砚", identity: "回港寻铃的人" } }] }),
+    tool("write", { items: [{ kind: "location", fields: { name: "顺水堂", kind: "other", summary: "旧账房" } }] }),
     reply,
   ], {
     chapterId: repeated.id, previousRunId: appendShort.id, selection: "Same line.",
@@ -676,6 +676,32 @@ try {
     tool("read", { kind: "archive", id: archiveChapter.id }), reply,
   ], { chapterId: archiveChapter.id, context: { includeArchives: true } })
   assert.equal(futureRead.steps[0].status, "error")
+
+  /* ---------- 后文标注：章节正文不设读取上界，但后文必须被标出来 ---------- */
+  const readToolReceipt = (messages) => JSON.parse(messages.findLast((message) => message.role === "tool").content[0].text)
+  let directoryReceipt
+  await agentRun("Scan the directory", [
+    tool("search", { kind: "chapter" }),
+    (messages) => { directoryReceipt = readToolReceipt(messages); return reply },
+  ], { chapterId: archiveChapter.id })
+  assert.equal(directoryReceipt.items.find((item) => item.id === archiveChapter.id)?.afterCurrent, undefined, "当前章节不是后文")
+  assert.equal(directoryReceipt.items.find((item) => item.id === laterChapter.id)?.afterCurrent, true, "当前章节之后的章节应标为后文")
+  assert(directoryReceipt.afterCurrentCount >= 1, "后文计数应把本书排在后面的章节算进来")
+  assert(directoryReceipt.note, "有后文时要给出说明")
+  let laterPageReceipt
+  const laterPage = await agentRun("Open the later chapter", [
+    tool("read", { kind: "chapter", id: laterChapter.id }),
+    (messages) => { laterPageReceipt = readToolReceipt(messages); return reply },
+  ], { chapterId: archiveChapter.id })
+  assert.equal(laterPage.steps[0].status, "complete", "后文仍可读，只是带标注")
+  assert.equal(laterPageReceipt.afterCurrent, true, "读到后文要带 afterCurrent")
+  assert(/后文/.test(String(laterPageReceipt.notice)), "后文回执要说明不要当作本章事实")
+  let currentPageReceipt
+  await agentRun("Open the current chapter", [
+    tool("read", { kind: "chapter", id: archiveChapter.id }),
+    (messages) => { currentPageReceipt = readToolReceipt(messages); return reply },
+  ], { chapterId: archiveChapter.id })
+  assert.equal(currentPageReceipt.afterCurrent, undefined, "当前章节不该被标成后文")
 
   /* ---------- 档案：全书序号、跨卷失效传播、孤儿保存、冲突裁决 ---------- */
   const { data: laterArchive } = await api("POST", "/archives", {
@@ -822,6 +848,196 @@ try {
   assert.equal(cogPatch.status, 200)
   assert.equal(cogPatch.data.cognition.find(item => item.id === "cog-3").certainty, "known")
   assert.equal(cogPatch.data.memories.find(item => item.id === "mem-2").weight, 1, "代谢 = 降权而不是删除")
+
+  // ---- 回归：认知 / 记忆 / 关系债按章过滤，角色状态对齐到「上一章结束」 ----
+  {
+    const { data: alignNovel } = await api("POST", "/novels", { title: "Chapter alignment fixture" })
+    const { data: alignCh1 } = await api("POST", "/chapters", { novelId: alignNovel.id, title: "First", content: "<p>First scene.</p>" })
+    const { data: alignCh2 } = await api("POST", "/chapters", { novelId: alignNovel.id, title: "Second", content: "<p>Second scene.</p>" })
+    const { data: alignCh3 } = await api("POST", "/chapters", { novelId: alignNovel.id, title: "Third", content: "<p>Third scene.</p>" })
+    const { data: alignChar } = await api("POST", "/characters", {
+      novelId: alignNovel.id,
+      name: "Ledger Keeper",
+      identity: "keeper",
+      currentState: "Fresh from the dock, coat still wet.",
+      cognition: [
+        { id: "a1", topic: "Lamp law", content: "The lamp must burn out by dawn.", certainty: "known", note: "" },
+        { id: "a2", topic: "The forger", content: "The clerk forged the seal.", certainty: "suspected", note: "", fromChapter: 3 },
+        { id: "a3", topic: "The bridge", content: "The bridge is closed.", certainty: "known", note: "", fromChapter: 1, untilChapter: 2 },
+      ],
+      memories: [{ id: "m1", content: "She burned a ledger page.", kind: "fact", weight: 5, fromChapter: 3 }],
+      debts: [{ id: "d1", target: "Tax clerk", kind: "secret", content: "She hides the forged seal.", weight: 4, status: "open", untilChapter: 2 }],
+    })
+    assert.equal(alignChar.cognition.find(item => item.id === "a2").fromChapter, 3, "认知的章号窗必须随角色卡落库")
+    assert.equal(alignChar.cognition.find(item => item.id === "a3").untilChapter, 2, "认知的失效章号必须随角色卡落库")
+    assert.equal((await api("PATCH", `/characters/${alignChar.id}`, {
+      cognition: [{ id: "bad", topic: "Bad window", content: "Bad window", certainty: "known", note: "", fromChapter: 0 }],
+      expectedUpdatedAt: alignChar.updatedAt,
+    })).status, 400, "章号必须是 ≥1 的整数，0 要被挡住")
+    // 一个档案从未覆盖过的配角：书一旦有档案，他的「全书终态」就不能冒充本章状态。
+    const { data: sideChar } = await api("POST", "/characters", {
+      novelId: alignNovel.id,
+      name: "Dock Hand",
+      identity: "hand",
+      currentState: "Dead by the end of the book.",
+    })
+    assert.ok(sideChar.id)
+
+    const promptAt = async (chapterId) => (await api("POST", "/ai/context", {
+      novelId: alignNovel.id,
+      chapterId,
+      context: { includeCharacters: true, characterDetail: "full", includeArchives: true, includeChapterSummaries: 0 },
+    })).data
+
+    const atFirst = await promptAt(alignCh1.id)
+    assert.match(atFirst.text, /The bridge is closed/, "第 1 章仍然成立的认知要注入")
+    assert.doesNotMatch(atFirst.text, /The clerk forged the seal/, "第 3 章才获知的认知不能出现在第 1 章")
+    assert.doesNotMatch(atFirst.text, /She burned a ledger page/, "第 3 章才有的记忆不能出现在第 1 章")
+
+    const atSecond = await promptAt(alignCh2.id)
+    assert.doesNotMatch(atSecond.text, /The clerk forged the seal/, "第 3 章才获知的认知不能出现在第 2 章")
+    assert.doesNotMatch(atSecond.text, /The bridge is closed/, "untilChapter=2 的认知不能再出现在第 2 章")
+    assert.doesNotMatch(atSecond.text, /She hides the forged seal/, "untilChapter=2 的关系债不能再出现在第 2 章")
+    assert.match(atSecond.text, /The lamp must burn out by dawn/, "没有时间窗的认知一直有效")
+    assert.match(atSecond.text, /当前：Fresh from the dock/, "还没有任何档案的书，角色卡的当前状态就是起点")
+    assert.doesNotMatch(atSecond.text, /未与章节对齐/, "旧的「未对齐」标记已不再出现")
+    assert.match(atSecond.text, /Dead by the end of the book/, "同理，没档案时配角也按角色卡的当前状态注入")
+
+    // 第 1 章档案里写下的状态，应当成为第 2 章的「上一章结束状态」
+    await api("POST", "/archives", {
+      novelId: alignNovel.id,
+      chapterId: alignCh1.id,
+      chapterSummary: "First scene.",
+      generatedBy: "manual",
+      characterStates: [{ name: "Ledger Keeper", state: "Caught in the rain, ledger tucked under the coat.", changes: "" }],
+    })
+    const secondWithArchive = await promptAt(alignCh2.id)
+    assert.match(secondWithArchive.text, /当前（第1章末）：Caught in the rain/, "状态要取上一章结束时的样子")
+    assert.doesNotMatch(secondWithArchive.text, /当前：Fresh from the dock/, "有档案后不应再用角色卡的当前状态")
+    assert.doesNotMatch(secondWithArchive.text, /Dead by the end of the book/, "档案没覆盖的角色不能拿全书终态顶替本章状态")
+    assert.match(secondWithArchive.text, /本章之前的档案里没有他的状态记录/, "没被档案覆盖时要明说「没登记」，而不是硬编一个状态")
+
+    const atThird = await promptAt(alignCh3.id)
+    assert.match(atThird.text, /The clerk forged the seal/, "到了第 3 章，这条认知才出现")
+    assert.match(atThird.text, /〔第3章获知〕/, "认知条目要标出获知章号")
+    assert.doesNotMatch(atThird.text, /The bridge is closed/, "untilChapter=2 的认知到第 3 章仍然不出现")
+
+    // 占位式状态（在场/被牵动）不进提示词，也不能把上一份真状态顶掉
+    await api("POST", "/archives", {
+      novelId: alignNovel.id,
+      chapterId: alignCh2.id,
+      chapterSummary: "Second scene.",
+      generatedBy: "manual",
+      characterStates: [{ name: "Ledger Keeper", state: "在场", changes: "" }],
+    })
+    const thirdWithPlaceholder = await promptAt(alignCh3.id)
+    assert.doesNotMatch(thirdWithPlaceholder.text, /当前（第2章末）：在场/, "占位式状态不能进提示词")
+    assert.match(thirdWithPlaceholder.text, /当前（第1章末）：Caught in the rain/, "占位行要跳过，继续用上一份真写了状态的档案")
+
+    // 把角色卡上的全书终态抄进某一章，同样不算这一章的状态
+    await api("POST", "/archives", {
+      novelId: alignNovel.id,
+      chapterId: alignCh2.id,
+      chapterSummary: "Second scene.",
+      generatedBy: "manual",
+      characterStates: [{ name: "Ledger Keeper", state: "Fresh from the dock, coat still wet.", changes: "" }],
+    })
+    const thirdWithStale = await promptAt(alignCh3.id)
+    assert.doesNotMatch(thirdWithStale.text, /当前（第2章末）：Fresh from the dock/, "抄自全书终态的状态不能冒充本章状态")
+    assert.match(thirdWithStale.text, /当前（第1章末）：Caught in the rain/, "抄终态的行跳过，仍用上一份真状态")
+
+    const alignHealth = await api("GET", `/novel/${alignNovel.id}/health`)
+    assert(
+      alignHealth.data.issues.some((item) => item.code === "ARCHIVE_WEAK_STATE"),
+      "占位 / 抄终态的状态行要进记忆体检，作者才看得见",
+    )
+
+    // ---- 回归：开写前对账卡（P0-1）：一打开这一章，就该看见本章账本 ----
+    const ledgerAt = async (chapterId) => (await api("GET", `/novel/${alignNovel.id}/ledger?chapterId=${chapterId}`)).data
+    const sectionOf = (ledger, code) => ledger.sections.find((item) => item.code === code)
+
+    const ledger3 = await ledgerAt(alignCh3.id)
+    assert.equal(ledger3.counts.statusAvailable, 1, "第 3 章能取到真状态的只有被档案写过的那位")
+    assert.equal(ledger3.counts.statusMissing, 1, "没被档案覆盖的角色要算进「本章之前没有状态」")
+    const available3 = sectionOf(ledger3, "STATUS_AVAILABLE")
+    assert.ok(
+      available3?.items.some(
+        (item) => item.label === "Ledger Keeper" && item.detailParams?.title === "First" && /Caught in the rain/.test(item.note ?? ""),
+      ),
+      "对账卡要写清状态取自哪份档案，并带上状态原文",
+    )
+    const missing3 = sectionOf(ledger3, "STATUS_MISSING")
+    assert.ok(missing3?.items.some((item) => item.label === "Dock Hand"), "未登记状态的角色要在对账卡里点名")
+    const weak3 = sectionOf(ledger3, "WEAK_ARCHIVE")
+    assert.ok(
+      weak3?.items.some((item) => item.label === "《Second》" && item.detailParams?.count === 1),
+      "空账（占位 / 抄终态）要在对账卡里点名，作者才知道它不进提示词",
+    )
+    assert.ok(!sectionOf(ledger3, "COGNITION_UPCOMING"), "第 3 章没有「本章之后才获知」的条目")
+    const fresh3 = sectionOf(ledger3, "COGNITION_FRESH")
+    assert.ok(
+      fresh3?.items.some((item) => item.label.includes("The forger")),
+      "本章才获知的认知要提示作者：现在可以放出来了",
+    )
+    assert.equal(ledger3.counts.attention, 1, "第 3 章待核对的就是那 1 位没有状态的角色")
+
+    const ledger1 = await ledgerAt(alignCh1.id)
+    const missing1 = sectionOf(ledger1, "STATUS_MISSING")
+    assert.ok(
+      missing1?.items.some(
+        (item) => item.label === "Ledger Keeper" && item.detail === "本章之前没有可用状态，终态不注入",
+      ),
+      "第 1 章要明说：本章之前没有状态，角色卡上的终态不会顶账",
+    )
+    const upcoming1 = sectionOf(ledger1, "COGNITION_UPCOMING")
+    assert.ok(
+      upcoming1?.items.some((item) => item.label.includes("The forger") && item.detailParams?.n === 3),
+      "第 3 章才获知的认知要在第 1 章被标成「本章不得提前用」",
+    )
+    assert.equal((await api("GET", `/novel/${alignNovel.id}/ledger`)).status, 400, "缺 chapterId 要返回 400")
+
+    // 伏笔列：埋在第 1 章的高优先级伏笔，写到第 12 章时已经超出 10 章的推进上限
+    for (let n = 4; n <= 12; n += 1) {
+      await api("POST", "/chapters", { novelId: alignNovel.id, title: `Filler ${n}`, content: `<p>Filler ${n}.</p>` })
+    }
+    const alignChapters = (await api("GET", `/chapters?novelId=${alignNovel.id}`)).data.items
+    const alignCh12 = alignChapters[11]
+    assert.equal(alignCh12?.title, "Filler 12", "补齐 12 章后第 12 章应是最后的填充章")
+    await api("POST", "/foreshadows", {
+      novelId: alignNovel.id,
+      title: "The wet ledger",
+      description: "The keeper's ledger was soaked on the pier.",
+      plantedChapterId: alignCh1.id,
+      status: "planted",
+      priority: "high",
+      expectedPayoff: "Chapter 20",
+    })
+    const ledger12 = await ledgerAt(alignCh12.id)
+    const due12 = sectionOf(ledger12, "FORESHADOW_DUE")
+    assert.ok(
+      due12?.items.some((item) => item.label.includes("The wet ledger") && item.detailParams?.age === 11),
+      "超过推进上限的伏笔要在开写前对账卡里报出来",
+    )
+    assert.equal(ledger12.counts.dueForeshadows, 1, "只有一条到期伏笔")
+
+    // 新书一章档案都没有时，对账卡不该把每个角色都报成黄色告警
+    const { data: freshNovel } = await api("POST", "/novels", { title: "Empty ledger fixture" })
+    const { data: freshCh } = await api("POST", "/chapters", { novelId: freshNovel.id, title: "Opening", content: "<p>Opening.</p>" })
+    await api("POST", "/characters", {
+      novelId: freshNovel.id,
+      name: "Newcomer",
+      identity: "newcomer",
+      currentState: "Standing at the door.",
+    })
+    const freshLedger = (await api("GET", `/novel/${freshNovel.id}/ledger?chapterId=${freshCh.id}`)).data
+    assert.equal(freshLedger.hasArchives, false, "新书没有档案")
+    assert.equal(freshLedger.counts.attention, 0, "没有档案不等于有待核对项")
+    assert.ok(
+      sectionOf(freshLedger, "STATUS_NO_ARCHIVE")?.items.some((item) => item.detail === "先按角色卡上的当前状态写作，写完再补档案"),
+      "没有档案时要给一条中性的起点说明",
+    )
+    assert.ok(!sectionOf(freshLedger, "STATUS_MISSING"), "没有档案时不应逐个角色报缺状态")
+  }
 
   const emergencePayload = {
     candidates: [
@@ -1826,13 +2042,18 @@ try {
   })
 
   // ---- 回归：重建示例数据只按作者标记删示例书，不能按书名删用户自己的作品 ----
-  const userBook = (await api("POST", "/novels", { title: "潮信", author: "我自己的书", genre: "仙侠" })).data
+  const userBook = (await api("POST", "/novels", { title: "雾港无灯", author: "我自己的书", genre: "仙侠" })).data
   await api("POST", "/novels", { title: "长夜行", author: "我自己的书", genre: "仙侠" })
   await api("POST", "/demo", { reset: true })
   const afterReset = (await api("GET", "/novels")).data.items
   assert.ok(afterReset.some(book => book.id === userBook.id), "重建示例数据不能删掉同名的用户作品")
   assert.ok(afterReset.some(book => book.title === "长夜行"), "重建示例数据不能删掉同名的用户作品")
-  assert.ok(afterReset.some(book => book.author === "小说写作台示例"), "重建后应留下一本示例书")
+  const demo = afterReset.find(book => book.author === "小说写作台示例")
+  assert.ok(demo, "重建后应留下一本示例书")
+  assert.equal(demo.title, "雾港无灯")
+  const demoTree = (await api("GET", `/novels/${demo.id}/tree`)).data
+  const demoChapters = [...demoTree.looseChapters, ...demoTree.volumes.flatMap(volume => volume.chapters)]
+  assert.equal(demoChapters.length, 57, "内置示例应导入《雾港无灯》全部 57 章")
 
   // ---- 回归：自定义切分正则不能把宿主进程卡死（嵌套量词会指数回溯） ----
   const boundary = "----xxzztai-smoke"
@@ -1855,7 +2076,75 @@ try {
   assert.equal(redos.status, 400, "嵌套量词的正则应被拒绝，而不是把进程卡住")
   assert.match(redos.body, /过于复杂/)
 
-  console.log(`[dsh-xxzztai] smoke ok (${payload.items.length} novels, volumes, archives, settings restart, model sync, session retry, local edits, blueprint pagination, candidate revisions, stale review, source evidence, partial apply and undo, emergence proposal levels, event anchors and write-back, archive ordering and stale direction)`)
+  // ---- 回归：定稿即入队（P0-3）——空正文不排、失败可重试、成功落档案 ----
+  const queueBook = (await api("POST", "/novels", { title: "入队回归书" })).data
+  const emptyChapter = (await api("POST", "/chapters", { novelId: queueBook.id, title: "第二章·空稿" })).data
+  const emptyDone = await api("PATCH", `/chapters/${emptyChapter.id}`, { status: "done" })
+  assert.equal(emptyDone.status, 200)
+  assert.equal(emptyDone.data.archiveJob, undefined, "空正文定稿不该排抽取任务")
+
+  const queueChapter = (await api("POST", "/chapters", {
+    novelId: queueBook.id,
+    title: "第一章·定稿",
+    content: "<p>沈砚把灯芯挑亮，铜铃在舱底响了一声。</p>",
+  })).data
+  const archivePayload = {
+    chapterSummary: "沈砚在船舱挑灯，听见铜铃响。",
+    characterStates: [{ name: "沈砚", state: "在船舱挑灯，警觉地听铃" }],
+    settingStates: [],
+    ledger: [],
+    timeline: [],
+    foreshadows: [],
+    conflicts: [],
+  }
+  scriptedReplies.push(async () => ({ deltas: [JSON.stringify(archivePayload)] }))
+  const done = await api("PATCH", `/chapters/${queueChapter.id}`, { status: "done" })
+  assert.equal(done.status, 200)
+  assert.ok(done.data.archiveJob, "定稿后响应要带队列状态，前端据此提示作者")
+  const waitJob = async (chapterId, statuses) => {
+    let last = ""
+    for (let i = 0; i < 80; i += 1) {
+      const queued = (await api("GET", `/novel/${queueBook.id}/archive-jobs`)).data
+      const job = queued.items.find(item => item.chapterId === chapterId)
+      last = JSON.stringify(queued)
+      if (job && statuses.includes(job.status)) return { job, queued }
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    throw new Error(`队列没有进入 ${statuses.join("/")}：${last}`)
+  }
+  const settled = await waitJob(queueChapter.id, ["done"])
+  assert.equal(settled.job.attempts, 1, "一次定稿只该抽一次")
+  assert.equal(settled.queued.items.length, 1, "一章只留一条队列记录")
+  const queuedArchive = (await api("GET", `/archives?novelId=${queueBook.id}`)).data.items
+  assert.equal(queuedArchive.length, 1, "队列跑完应落一份档案")
+  assert.match(queuedArchive[0].chapterSummary, /铜铃/, "档案要来自这次抽取，而不是旧数据")
+  // 已定稿的章再次 PATCH 不应重复排队（也不该再烧一次模型）
+  const again = await api("PATCH", `/chapters/${queueChapter.id}`, { title: "第一章·定稿改名" })
+  assert.equal(again.status, 200)
+  assert.equal(again.data.archiveJob, undefined, "重复保存不该再排抽取")
+
+  // 失败路径：模型连续两次不给 JSON → job failed 带原因，重试后成功
+  const failChapter = (await api("POST", "/chapters", {
+    novelId: queueBook.id,
+    title: "第三章·抽失败",
+    content: "<p>码头起了雾，没有人点灯。</p>",
+  })).data
+  scriptedReplies.push(async () => ({ deltas: ["这不是 JSON"] }))
+  scriptedReplies.push(async () => ({ deltas: ["还是不是 JSON"] }))
+  assert.equal((await api("PATCH", `/chapters/${failChapter.id}`, { status: "done" })).status, 200)
+  const failedJob = (await waitJob(failChapter.id, ["failed"])).job
+  assert.match(failedJob.error, /解析失败/, "失败原因要能被人看懂")
+  scriptedReplies.push(async () => ({ deltas: [JSON.stringify({ ...archivePayload, chapterSummary: "码头起雾，无人点灯。" })] }))
+  const retried = await api("POST", `/archive-jobs/${failedJob.id}/retry`)
+  assert.equal(retried.status, 200, `重试应被接受：${retried.body}`)
+  assert.equal(retried.data.status, "pending")
+  const recovered = await waitJob(failChapter.id, ["done"])
+  assert.equal(recovered.job.attempts, 2, "重试要留下尝试次数，便于看反复失败")
+  const retryDone = await api("POST", `/archive-jobs/${recovered.job.id}/retry`)
+  assert.equal(retryDone.status, 400, "已成功的抽取不该再重试")
+  assert.equal((await api("DELETE", `/novels/${queueBook.id}`)).status, 200)
+
+  console.log(`[dsh-xxzztai] smoke ok (${payload.items.length} novels, volumes, archives, settings restart, model sync, session retry, local edits, blueprint pagination, candidate revisions, stale review, source evidence, partial apply and undo, emergence proposal levels, event anchors and write-back, archive ordering and stale direction, archive jobs)`)
 } finally {
   try {
     await rm(dir, { recursive: true, force: true })

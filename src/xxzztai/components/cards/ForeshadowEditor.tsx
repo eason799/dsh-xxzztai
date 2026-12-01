@@ -12,8 +12,9 @@ import { FloatWindow } from "@/components/editor/FloatWindow";
 import { referenceCardInAssistant } from "@/lib/editor/hand-off";
 import { ModelKeyHint } from "@/components/ai/ModelKeyHint";
 import { apiDelete, apiPatch, apiPost, notifyDataChanged, useApi } from "@/lib/client/api";
-import type { Foreshadow, ForeshadowPriority, ForeshadowStatus } from "@/lib/types";
+import type { ChapterBlueprint, Foreshadow, ForeshadowPriority, ForeshadowStatus } from "@/lib/types";
 import { FORESHADOW_PRIORITY_LABEL, FORESHADOW_STATUS_LABEL } from "@/lib/types";
+import { beatOptions, type RecallCandidate, type RecallReasonCode } from "@/lib/ai/foreshadow-plan";
 import { stripChapterNumber, unwrapEntity, useErrorToast } from "@/components/outline/form-kit";
 import { useT } from "@/lib/i18n";
 
@@ -25,11 +26,13 @@ interface ForeshadowDraft {
   status: ForeshadowStatus;
   priority: ForeshadowPriority;
   expectedPayoff: string;
+  plantedBeat: string;
+  payoffBeat: string;
   notes: string;
 }
 
 function emptyDraft(): ForeshadowDraft {
-  return { title: "", description: "", plantedChapterId: null, payoffChapterId: null, status: "planted", priority: "normal", expectedPayoff: "", notes: "" };
+  return { title: "", description: "", plantedChapterId: null, payoffChapterId: null, status: "planted", priority: "normal", expectedPayoff: "", plantedBeat: "", payoffBeat: "", notes: "" };
 }
 
 function toDraft(foreshadow: Foreshadow): ForeshadowDraft {
@@ -41,6 +44,8 @@ function toDraft(foreshadow: Foreshadow): ForeshadowDraft {
     status: foreshadow.status,
     priority: foreshadow.priority,
     expectedPayoff: foreshadow.expectedPayoff,
+    plantedBeat: foreshadow.plantedBeat,
+    payoffBeat: foreshadow.payoffBeat,
     notes: foreshadow.notes,
   };
 }
@@ -70,6 +75,17 @@ export function ForeshadowEditor({
   const editing = Boolean(foreshadow);
   const detailApi = useApi<Foreshadow>(open && foreshadow ? `/api/foreshadows/${foreshadow.id}` : null);
   const [draft, setDraft] = React.useState<ForeshadowDraft>(() => (foreshadow ? toDraft(foreshadow) : emptyDraft()));
+  const plantedBlueprintApi = useApi<ChapterBlueprint>(
+    open && draft.plantedChapterId ? `/api/chapters/${encodeURIComponent(draft.plantedChapterId)}/blueprint` : null,
+    [draft.plantedChapterId],
+  );
+  const payoffBlueprintApi = useApi<ChapterBlueprint>(
+    open && draft.payoffChapterId ? `/api/chapters/${encodeURIComponent(draft.payoffChapterId)}/blueprint` : null,
+    [draft.payoffChapterId],
+  );
+  const recallApi = useApi<{ candidates: RecallCandidate[] }>(
+    open && foreshadow ? `/api/foreshadows/${foreshadow.id}/recall` : null,
+  );
   const [saving, setSaving] = React.useState(false);
   const dirtyRef=React.useRef(false);
   const baseStampRef=React.useRef(foreshadow?.updatedAt);
@@ -119,6 +135,51 @@ export function ForeshadowEditor({
     return chapter
       ? tr("第 {order} 章 · {title}", { order: chapter.orderIndex + 1, title: stripChapterNumber(chapter.title, tr) })
       : null;
+  };
+
+  const reasonText = (code: RecallReasonCode, params?: Record<string, string | number>) => {
+    switch (code) {
+      case "expected":
+        return tr("命中预期回收章第 {n} 章", { n: params?.n ?? "" });
+      case "bookEnd":
+        return tr("全书末章，适合收主线");
+      case "volumeEnd":
+        return tr("本卷末章，适合收卷内线");
+      case "semantic":
+        return tr("章纲有 {hits} 处语义重合", { hits: params?.hits ?? 0 });
+      case "tension":
+        return tr("本章纲悬念/转折强度高");
+      case "distance":
+        return tr("距埋设 {distance} 章，回收节奏合适", { distance: params?.distance ?? 0 });
+      default:
+        return "";
+    }
+  };
+
+  const beatOptionList = (kind: "planted" | "payoff") => {
+    const blueprint = kind === "planted" ? plantedBlueprintApi.data : payoffBlueprintApi.data;
+    const options = beatOptions(blueprint).map((option) => ({
+      value: option.value,
+      label: `${tr(option.kindLabel)}｜${option.value.length > 34 ? `${option.value.slice(0, 34)}…` : option.value}`,
+    }));
+    return [{ value: "", label: tr("不绑具体节拍") }, ...options];
+  };
+
+  const beatMissing = (kind: "planted" | "payoff") => {
+    const blueprint = kind === "planted" ? plantedBlueprintApi.data : payoffBlueprintApi.data;
+    const current = kind === "planted" ? draft.plantedBeat : draft.payoffBeat;
+    if (!current || !blueprint) return false;
+    return !beatOptions(blueprint).some((option) => option.value === current);
+  };
+
+  const applyRecall = (candidate: RecallCandidate) => {
+    update("payoffChapterId", candidate.chapterId);
+    update("expectedPayoff", tr("第 {n} 章", { n: candidate.chapterNo }));
+    toast({
+      title: tr("已设为回收章"),
+      description: `${chapterTitle(candidate.chapterId) ?? candidate.chapterTitle} · ${tr("记得保存")}`,
+      tone: "success",
+    });
   };
 
   const save = async () => {
@@ -253,6 +314,95 @@ export function ForeshadowEditor({
             />
           </div>
         </EditorSection>
+
+        <EditorSection
+          title="章纲节拍"
+          hint={tr("把伏笔挂到章纲里的具体节拍：埋在哪一句、收在哪一句。只存原文快照，章纲改字后失配，需要重绑。")}
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Select
+              label={tr("埋设节拍")}
+              value={draft.plantedBeat}
+              disabled={!draft.plantedChapterId || beatOptions(plantedBlueprintApi.data).length === 0}
+              onChange={(event) => update("plantedBeat", event.target.value)}
+              options={beatOptionList("planted")}
+              hint={
+                beatMissing("planted")
+                  ? tr("原节拍已不在当前章纲里，请重新选择或留空。")
+                  : draft.plantedChapterId
+                    ? tr("先选埋设章节，再从本章章纲里挑一句。")
+                    : tr("先选埋设章节。")
+              }
+              error={beatMissing("planted") ? tr("章纲已改动，绑定失配") : undefined}
+            />
+            <Select
+              label={tr("回收节拍")}
+              value={draft.payoffBeat}
+              disabled={!draft.payoffChapterId || beatOptions(payoffBlueprintApi.data).length === 0}
+              onChange={(event) => update("payoffBeat", event.target.value)}
+              options={beatOptionList("payoff")}
+              hint={
+                beatMissing("payoff")
+                  ? tr("原节拍已不在当前章纲里，请重新选择或留空。")
+                  : draft.payoffChapterId
+                    ? tr("先选回收章节，再从本章章纲里挑一句。")
+                    : tr("先选回收章节。")
+              }
+              error={beatMissing("payoff") ? tr("章纲已改动，绑定失配") : undefined}
+            />
+          </div>
+          {draft.plantedChapterId && beatOptions(plantedBlueprintApi.data).length === 0 ? (
+            <p className="mt-2 text-[11px] leading-4 text-ink-4">
+              {tr("本章还没有章纲。到「大纲 → 章纲」写完目标或情节节点后，这里才会出现可绑节拍。")}
+            </p>
+          ) : null}
+        </EditorSection>
+
+        {editing ? (
+          <EditorSection
+            title="回收候选"
+            hint={tr("按预期回收章、卷末/书末、章纲语义、悬念强度与埋设章距打分，只给三个候选；点一下就设为回收章。")}
+          >
+            {recallApi.loading ? (
+              <p className="text-[11.5px] text-ink-4">{tr("正在算候选…")}</p>
+            ) : recallApi.error ? (
+              <p className="text-[11.5px] text-danger">{tr("候选加载失败：{error}", { error: recallApi.error })}</p>
+            ) : (recallApi.data?.candidates.length ?? 0) === 0 ? (
+              <p className="text-[11.5px] leading-5 text-ink-4">
+                {tr("暂时算不出候选：先补埋设章、预期回收章，或给后文写几条章纲。")}
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {(recallApi.data?.candidates ?? []).map((candidate) => (
+                  <div
+                    key={candidate.chapterId}
+                    className="flex items-start gap-2 rounded-md bg-surface-2/60 px-2.5 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[12px] leading-5 text-ink-1">
+                        {tr("第 {n} 章 · {title}", {
+                          n: candidate.chapterNo,
+                          title: stripChapterNumber(candidate.chapterTitle, tr),
+                        })}
+                      </p>
+                      <p className="text-[10.5px] leading-4 text-ink-4">
+                        {candidate.reasons.map((reason) => reasonText(reason.code, reason.params)).filter(Boolean).join(" · ")}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => applyRecall(candidate)}
+                      disabled={candidate.chapterId === draft.payoffChapterId}
+                    >
+                      {candidate.chapterId === draft.payoffChapterId ? tr("已选") : tr("设为回收章")}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </EditorSection>
+        ) : null}
 
         <EditorSection title="备注" hint={tr("补充线索、回收计划和写作提醒，可供助手参考。")}>
           <Textarea

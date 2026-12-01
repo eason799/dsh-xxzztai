@@ -5,6 +5,7 @@ import { BookPlus } from "lucide-react";
 import { Button, Dialog, Input, Select, Textarea } from "@/components/ui/kit";
 import { apiPost, notifyDataChanged } from "@/lib/client/api";
 import { DEFAULT_STYLE_BASELINE } from "@/lib/defaults";
+import { isValidNovelWordGoal, MAX_NOVEL_WORD_GOAL } from "@/lib/novel-goal";
 import { GENRES, type Novel } from "@/lib/types";
 import { useT } from "@/lib/i18n";
 import { CoverPicker } from "./CoverPicker";
@@ -21,6 +22,8 @@ const EMPTY_FORM = {
   subtitle: "",
   synopsis: "",
   volumeTitle: "",
+  /** 目标字数是字符串：空串表示"先不设"，不能和 0 混在一起 */
+  wordGoal: "",
   coverKey: "ink",
   styleGuide: DEFAULT_STYLE_BASELINE,
 };
@@ -49,6 +52,16 @@ export function CreateNovelDialog({ open, onClose, onCreated }: CreateNovelDialo
       setError(tr("先给作品起个名字吧。"));
       return;
     }
+    const goalRaw = form.wordGoal.trim();
+    const wordGoal = Number(goalRaw);
+    if (goalRaw && (!/^\d+$/.test(goalRaw) || !isValidNovelWordGoal(wordGoal))) {
+      setError(
+        tr("目标字数需为 0 至 {max} 的整数；填 0 可不设置。", {
+          max: MAX_NOVEL_WORD_GOAL.toLocaleString(),
+        }),
+      );
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -59,6 +72,7 @@ export function CreateNovelDialog({ open, onClose, onCreated }: CreateNovelDialo
         synopsis: form.synopsis.trim(),
         coverKey: form.coverKey,
         styleGuide: form.styleGuide.trim(),
+        ...(wordGoal > 0 ? { wordGoal } : {}),
       });
       const volumeTitle = form.volumeTitle.trim();
       if (volumeTitle) {
@@ -104,7 +118,7 @@ export function CreateNovelDialog({ open, onClose, onCreated }: CreateNovelDialo
           maxLength={80}
           value={form.title}
           onChange={(event) => update("title", event.target.value)}
-          placeholder={tr("例如：潮信")}
+          placeholder={tr("例如：雾港无灯")}
           error={error}
         />
         <div className="grid gap-3.5 sm:grid-cols-2">
@@ -130,6 +144,18 @@ export function CreateNovelDialog({ open, onClose, onCreated }: CreateNovelDialo
           onChange={(event) => update("synopsis", event.target.value)}
           placeholder={tr("这本书讲什么？主角是谁？想写出什么感觉？")}
         />
+        <Input
+          label={tr("全书目标字数（可选）")}
+          type="number"
+          min={0}
+          max={MAX_NOVEL_WORD_GOAL}
+          step={1000}
+          inputMode="numeric"
+          value={form.wordGoal}
+          onChange={(event) => update("wordGoal", event.target.value)}
+          placeholder={tr("例如 300000；留空则不设目标")}
+          hint={tr("设了目标，概览页会显示「写作目标」进度；之后在「编辑作品信息」里也能改。")}
+        />
         <Textarea
           label={tr("写作风格基准")}
           rows={6}
@@ -143,7 +169,7 @@ export function CreateNovelDialog({ open, onClose, onCreated }: CreateNovelDialo
           maxLength={60}
           value={form.volumeTitle}
           onChange={(event) => update("volumeTitle", event.target.value)}
-          placeholder={tr("例如：第一卷 · 退潮")}
+          placeholder={tr("例如：卷一 雾里寻铃")}
           hint={tr("留空则稍后在大纲里创建")}
         />
       </form>

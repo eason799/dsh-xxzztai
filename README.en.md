@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="icon.svg" alt="Xxzztai: a vermilion field grid and an ink drop on a rice-paper tile" width="88" height="88">
+<img src="icon.svg" alt="Xxzztai: a vermilion seal and brushstroke X on a rice-paper page over deep ink" width="88" height="88">
 
 # Xxzztai 小说写作台
 
@@ -66,7 +66,7 @@ To update, run `dsh plugin --profile <profile> add dsh-xxzztai@latest` in the sa
 
 1. Open **Xxzztai** from the sidebar and click **New book** on the shelf (title, genre, cover color, one-line pitch).
 2. Open the novel and click **Write** to enter the three-column desk.
-3. Type into the AI box on the right, e.g. "make the first paragraph more vivid, only the first paragraph", "draft a blueprint for the next chapter", "create a character card for Zhou Wan".
+3. Type into the AI box on the right, e.g. "make the first paragraph more vivid, only the first paragraph", "draft a blueprint for the next chapter", "create a character card for Shen Yan".
 4. Prose edits open in a review view: keep or revert each paragraph, then press **Confirm review** — only kept paragraphs are written. Note changes are confirmed item by item in the task card.
 
 Where the model comes from (`Settings → Model services`):
@@ -229,7 +229,15 @@ Chinese docs: [README.md](README.md) · [docs/](docs/features.md)
 
 ## Roadmap
 
-- **v0.2.1 (current)**: writing desk, notes system, chapter version history, AI review, and cost visibility; built-in agent personas, prefilled settings fields, and default extra requirements wired into the prompt;
+- **v0.6.0 (current)**: `ai_logs` gains a **stage** (planning / drafting / polishing / review / memory / entity sync / illustrations / chat), and Settings › Usage adds a Spend by stage breakdown, so you can see which step the money went to; if a usage row fails to log, the ledger says it may be undercounting instead of pretending to be complete. Character and setting states in the story archive each get a **basis** dropdown (text fact / author setting / unconfirmed guess / plan): guesses and plans no longer feed L0 hard contracts and are labelled "(guess, unverified)" or "(plan, not yet happened)" when injected;
+- **v0.5.3**: the Style chip in the composer no longer means "nothing set if nothing chosen" — the first dropdown item is **Follow the book (default)**; with no override the chip reads "Style · follows the book", meaning the style profile in the book details is used with no extra instruction; choosing one of the five common styles overrides it for subsequent messages only;
+- **v0.5.2**: new built-in preset "Director's-eye review" — checks a chapter as a scene, on four axes (shot ownership / beat placement / shootability / props and bodies); diagnose only, never rewrites; comedy structure turns on only when a comic register is set and never quotes a specific director's lines or set pieces;
+- **v0.5.1**: L0 hard contracts are now injected by **per-kind quota** (6 canon events / 4 open relationship debts / 2 high-priority foreshadows, unused quota redistributed), instead of truncating the first 12 in collection order — which used to push out exactly the open debts and foreshadowing the scene must not violate; dropped entries are named in the prompt, and the memory-health warning now says a single chapter gets at most 12 and the rest need the recap, lists what was dropped, and links to the chapter where it was established;
+- **v0.5.0**: illustrations now support square / landscape / wide, with the size and a matching composition line following the choice; style moved down to the book — the one in Settings is now the default inherited by new books, and each book can set its own illustration style under Edit book details; every illustration request, successful or failed, is written to `ai_logs`, and the usage panel shows "Illustrations: x today · y total" (amounts still not wired in); new `novels.illustration_style` column (v21 migration, existing databases are patched automatically);
+- **v0.4.1**: the four chapter panels in the right rail now form an accordion (one open at a time, capped at 30% of the viewport) and the AI panel keeps a minimum height; the backup dialog states that images are excluded and offers Export with illustrations (ZIP) directly; illustrations are no longer auto-inserted by default; without an image key the panel only offers Set up image generation; feature docs now cover illustrations on demand;
+- **v0.4.0**: on-demand illustrations with auto-insert after the selected passage, deleting an illustration cleans up both the text and files, and ZIP export with illustrations; six text metrics, language-gene backfill, foreshadowing-to-outline binding, and cognition/memory update candidates;
+- **v0.3.0**: search chapter titles in the contents pane (no more scrolling through long books), export failures now say why, an optional book word goal when creating a book, and volume word counts that add up to the book total; one action now has only one English label;
+- **v0.2.1**: writing desk, notes system, chapter version history, AI review, and cost visibility; built-in agent personas, prefilled settings fields, and default extra requirements wired into the prompt;
 - **Next**: EPUB export and more detailed writing statistics;
 - **Later**: knowledge-graph view, model comparison, collaborative review.
 

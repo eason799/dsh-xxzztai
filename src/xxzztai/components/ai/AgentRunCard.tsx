@@ -13,6 +13,7 @@ import { useEditorBridge } from "@/lib/editor/bridge";
 import { countWords, stripHtml } from "@/lib/ui/cn";
 import { diffBlocks, diffInline } from "@/lib/diff/blocks";
 import { chapterReviewSections } from "@/lib/editor/agent-review";
+import { readUnwritten, subscribeUnwritten } from "@/lib/editor/unwritten-archive";
 import { AGENT_COMMIT_CHANGED, AGENT_UPDATED,broadcastRun,commitAgent,isAgentCommitting,openAgentReview } from "@/lib/ai/agent/client";
 import { displayAgentReply } from "@/lib/ai/agent/reply";
 import { agentLinkField, agentLinkKey } from "@/lib/ai/agent/links";
@@ -21,6 +22,28 @@ import { t, useT } from "@/lib/i18n";
 import { AXIOM_KIND_LABEL, AXIOM_PRECISION_LABEL, BLUEPRINT_TENSION_LABEL } from "@/lib/types";
 
 const entityIcons = { character: User, location: MapPinned, world: MapPin, foreshadow: Bookmark, axiom: Sprout };
+
+/**
+ * 「未写入」归档：作者没做过决定就提交时，那几段不进正文，但建议不能凭空消失。
+ * 快照活在本会话内存里（刷新即失），展开后仍能看到 AI 的原建议。
+ */
+function UnwrittenArchive({ runId, changeId }: { runId: string; changeId: string }) {
+  const tr = useT();
+  const read = React.useCallback(() => readUnwritten(runId, changeId), [runId, changeId]);
+  const [snapshot, setSnapshot] = React.useState(() => read());
+  React.useEffect(() => {
+    setSnapshot(read());
+    return subscribeUnwritten(() => setSnapshot(read()));
+  }, [read]);
+  if (!snapshot?.units.length) return null;
+  return <details className="mt-2 rounded-md border border-line/70 bg-surface-2/60 px-2 py-1.5 text-[11px]">
+    <summary className="cursor-pointer text-ink-3">{tr("{n} 段未写入（你还没看过）", { n: snapshot.units.length })}</summary>
+    <div className="mt-2 space-y-2">
+      <p className="text-ink-4">{tr("这些建议没有改动正文；原文建议只保留在本次会话里。")}</p>
+      {snapshot.units.map(unit => <p key={unit.index} className="whitespace-pre-wrap break-words font-serif text-[12px] leading-relaxed text-ink-2">{unit.afterText}</p>)}
+    </div>
+  </details>;
+}
 
 /** MaterialPreview 只认识五种资料卡；章节 / 章纲 / 总纲的删除候选走纯文本预览。 */
 const PREVIEW_KINDS = ["character", "world", "location", "foreshadow", "axiom"] as const;
@@ -207,6 +230,7 @@ export function AgentRunCard({runId,novelId,initial,thought,liveReply,streaming,
       <button type="button" className="my-2 flex w-full items-center justify-center gap-1 text-[11px] text-ink-3" onClick={()=>setExpanded(expanded===c.id?null:c.id)}><ChevronDown className="size-3"/>{expanded===c.id?tr("收起"):tr("展开全文")}</button>
       {c.state==="applied"?<Button className="w-full justify-center border-accent/20 bg-accent/5 py-2 text-accent hover:bg-accent/10" size="sm" variant="secondary" icon={<BookOpen className="size-3"/>} disabled={running||busy||disabled} onClick={()=>openTarget({kind:"chapter",id:c.appliedId||c.targetId||c.id,title:c.title,changeId:c.id})}>{tr("打开正文 · 继续编辑")}</Button>:null}
       <Button className="mt-1 w-full justify-center" size="sm" variant="ghost" disabled={running||busy||disabled} onClick={()=>openAgentReview(run,c.id)}>{isPending?tr("在正文中审阅改动"):tr("查看历史改动")}</Button>
+      <UnwrittenArchive runId={run.id} changeId={c.id} />
     </div>;
   };
   const chapterActionCard = (c: AgentChange) => {

@@ -10,6 +10,7 @@ import { useT } from "@/lib/i18n";
 import { DEFAULT_CONTEXT_CONFIG, EMERGENCE_MODE_LABEL, MAX_CONTEXT_BUDGET, MAX_OUTPUT_TOKENS, type AppSettings, type ContextConfig, type DashboardStats, type EmergenceMode } from "@/lib/types";
 import { cn } from "@/lib/ui/cn";
 import { AiSpendLine } from "@/components/ai/AiSpendLine";
+import { StageSpendList } from "@/components/ai/StageSpendList";
 import { BUDGET_OPTIONS } from "@/components/ai/model-info";
 
 export interface ContextSectionProps {
@@ -299,6 +300,18 @@ export function ContextSection({ settings, update }: ContextSectionProps) {
               calls={stats.aiCalls}
               price={pricing}
             />
+            <p className="text-[11px] leading-relaxed text-ink-3">
+              {tr("配图：今日 {today} 张 · 累计 {total} 张（按张计费，费用还没接入这张账）", {
+                today: stats.todayIllustrations ?? 0,
+                total: stats.illustrations ?? 0,
+              })}
+            </p>
+            <StageSpendList rows={stats.aiByStage ?? []} totalTokens={stats.aiTokens} price={pricing} />
+            {stats.aiLogFailures ? (
+              <p role="status" className="text-[11px] leading-relaxed text-danger">
+                {tr("有 {count} 条用量没记上（写库失败），这张账可能偏少。", { count: stats.aiLogFailures })}
+              </p>
+            ) : null}
           </div>
         ) : (
           <p className="text-[12px] text-ink-3">{statsApi.loading ? tr("正在统计用量…") : tr("还没有用量记录。")}</p>

@@ -2,6 +2,8 @@ import { bad, handle, notFound, ok } from "@/lib/api-utils";
 import { tx } from "@/lib/db";
 import * as repo from "@/lib/repo";
 import type { Chapter } from "@/lib/types";
+import { enqueueChapterArchiveJob } from "@/lib/ai/archive-queue";
+import { removeIllustrationFile } from "@/lib/illustrations/storage";
 import { countWords } from "@/app/api/_lib/text";
 import { CHAPTER_STATUSES, pickEnum, pickFields, readBody, type FieldSpec } from "@/app/api/_lib/http";
 
@@ -39,12 +41,14 @@ export const PATCH = handle<{ id: string }>(async (request, { params }) => {
   } else if (patch.wordCount !== undefined) {
     patch.wordCount = Math.max(0, Math.round(patch.wordCount));
   }
-  return tx(() => {
+  // 先完成落库，再把「定稿 → 抽档案」排进队列：HTTP 立刻返回，抽取在宿主内后台跑。
+  const outcome = tx(() => {
     const current = repo.getChapter(params.id);
-    if (!current) return notFound("章节不存在");
+    if (!current) return { kind: "missing" as const };
     if (body.expectedUpdatedAt !== undefined && body.expectedUpdatedAt !== current.updatedAt) {
-      return bad("章节已有新修改。请复制需要保留的内容，再打开已保存版本合并。", 409);
+      return { kind: "conflict" as const };
     }
+    const becameDone = patch.status === "done" && current.status !== "done";
     const next = repo.updateChapter(params.id, patch);
     if (typeof patch.content === "string" && patch.content !== current.content) {
       repo.markArchiveStale(params.id);
@@ -53,12 +57,26 @@ export const PATCH = handle<{ id: string }>(async (request, { params }) => {
     } else if (typeof patch.title === "string" && patch.title !== current.title) {
       repo.syncArchiveTitle(params.id, patch.title);
     }
-    return ok(next);
+    return { kind: "ok" as const, chapter: next, becameDone };
   });
+  if (outcome.kind === "missing") return notFound("章节不存在");
+  if (outcome.kind === "conflict") {
+    return bad("章节已有新修改。请复制需要保留的内容，再打开已保存版本合并。", 409);
+  }
+  let archiveJob: string | undefined;
+  // 定稿即入队（P0-3）：空正文不排，抽出来也只会是一份空账。
+  if (outcome.becameDone && outcome.chapter.wordCount > 0) {
+    archiveJob = enqueueChapterArchiveJob(outcome.chapter.novelId, outcome.chapter.id).status;
+  }
+  return ok(archiveJob ? { ...outcome.chapter, archiveJob } : outcome.chapter);
 });
 
 export const DELETE = handle<{ id: string }>(async (_request, { params }) => {
-  if (!repo.getChapter(params.id)) return notFound("章节不存在");
+  const chapter = repo.getChapter(params.id);
+  if (!chapter) return notFound("章节不存在");
+  // 先记下这一章的插图，删行后把文件一并清掉，避免 illustrations/ 里留孤儿。
+  const doomed = repo.listIllustrations(chapter.novelId, chapter.id);
   repo.deleteChapter(params.id);
+  await Promise.allSettled(doomed.map((item) => removeIllustrationFile(item.fileName)));
   return ok({ ok: true });
 });

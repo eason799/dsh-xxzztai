@@ -5,6 +5,7 @@ node_modules/
 client/styles.generated.css
 src/generated/
 .tmp-test/
+.tmp-proto/
 /dist/
 /site-dist/
 /*.tgz

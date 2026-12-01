@@ -27,6 +27,8 @@ import { LocationEditor } from "@/components/cards/LocationEditor";
 
 interface CodexPanelProps {
   novelId: string;
+  /** 写作台当前章节；角色卡用它回显「这一章的提示词会用哪份状态」。 */
+  chapterId?: string | null;
 }
 
 /** 命令面板（⌘K）里点中某张卡后要打开的请求 */
@@ -117,7 +119,7 @@ function entryMatches(entry: CodexEntry, keyword: string): boolean {
  * 左栏「设定」：角色 / 世界观 / 伏笔 的分组速查。
  * 点击条目直接打开编辑器，写作时不用先离开章节。
  */
-export function CodexPanel({ novelId }: CodexPanelProps) {
+export function CodexPanel({ novelId, chapterId = null }: CodexPanelProps) {
   const tr = useT();
   const { toast } = useToast();
   const orderApi = useApi<CodexOrder>(`/api/codex-order?novelId=${encodeURIComponent(novelId)}`);
@@ -544,6 +546,7 @@ export function CodexPanel({ novelId }: CodexPanelProps) {
         character={editing?.kind === "character" ? editing.data : null}
         characters={characters}
         chapters={editorChapters}
+        chapterId={chapterId}
         onClose={closeEditor}
         onSaved={(saved) => handleSaved({ kind: "character", data: saved })}
         onDeleted={handleDeleted}

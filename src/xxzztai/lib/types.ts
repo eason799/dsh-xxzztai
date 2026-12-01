@@ -30,6 +30,8 @@ export interface Novel {
   targetChapters: number;
   /** 文风指南：叙述视角、语言风格、禁用词等，会进入 AI 上下文 */
   styleGuide: string;
+  /** 本书插画画风；留空沿用设置里的默认画风（不同作品可以各用一套） */
+  illustrationStyle: string;
   pov: string;
   forbiddenWords: string[];
   /** 主要角色速览（用于 AI 上文摘要，也可从 characters 生成） */
@@ -227,6 +229,39 @@ export type CharacterRole =
   | "ensemble"
   | "other";
 
+/**
+ * 语言基因卡：把「这个人怎么说话」固化成可校验的基因。
+ * 对话写作与章节体检都以此为准：口头禅要偶尔出现，禁说词绝不能出现。
+ * 存在 characters.speech_profile（JSON 列），空对象 = 未登记。
+ */
+export interface SpeechProfile {
+  /** 句式节奏：长短句习惯、语气快慢 */
+  rhythm?: string;
+  /** 高频口头禅 */
+  catchphrases: string[];
+  /** 禁说词：这个角色绝不会说的话 */
+  forbidden: string[];
+  /** 标志性小动作：说话或紧张时的小动作 */
+  signatureAction?: string;
+}
+
+/** 把任意（可能残缺或旧数据）的值收敛成合法的 SpeechProfile。 */
+export function normalizeSpeechProfile(value: unknown): SpeechProfile {
+  const record = (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
+  const list = (input: unknown): string[] =>
+    Array.isArray(input)
+      ? input.filter((item): item is string => typeof item === "string" && item.trim() !== "").map((item) => item.trim())
+      : [];
+  const text = (input: unknown): string | undefined =>
+    typeof input === "string" && input.trim() !== "" ? input.trim() : undefined;
+  return {
+    ...(text(record.rhythm) ? { rhythm: text(record.rhythm) } : {}),
+    catchphrases: list(record.catchphrases),
+    forbidden: list(record.forbidden),
+    ...(text(record.signatureAction) ? { signatureAction: text(record.signatureAction) } : {}),
+  };
+}
+
 export interface CharacterRelation {
   targetId: ID;
   relation: string;
@@ -252,6 +287,10 @@ export interface CognitionEntry {
   certainty: CognitionCertainty;
   /** 作者备注：这条认知从哪来、什么时候会被戳破 */
   note: string;
+  /** 从第几章开始知道（全书阅读序，1 起）；空 = 一直知道。写作时按当前章过滤，避免第三章用上第二十章才获知的事。 */
+  fromChapter?: number | null;
+  /** 到第几章为止还成立（被推翻 / 被澄清）；空 = 至今仍成立。写第 N 章时，untilChapter <= N 的条目不再注入。 */
+  untilChapter?: number | null;
 }
 
 /** 记忆条目的分层：fact 事实 / emotion 情感 / relation 关系。 */
@@ -287,6 +326,10 @@ export interface MemoryEntry {
   status?: MemoryStatus;
   /** 作者备注：这条记忆被谁、因为什么改写或悬置 */
   note?: string;
+  /** 从第几章起拥有这段记忆（事件回写时自动落章号）；空 = 不设时间窗。 */
+  fromChapter?: number | null;
+  /** 到第几章为止仍算「还记得」；空 = 一直记得。 */
+  untilChapter?: number | null;
 }
 
 /** 关系债的类别：承诺 / 亏欠 / 共同秘密 / 羞辱 / 恩情 / 信任 / 怨恨。 */
@@ -324,6 +367,10 @@ export interface RelationshipDebt {
   /** 1-5，5 最重，进入提议底牌时按权重取舍 */
   weight: number;
   status: RelationshipDebtStatus;
+  /** 这笔债从第几章欠下（事件回写时自动落章号）；空 = 不设时间窗。 */
+  fromChapter?: number | null;
+  /** 到第几章为止还挂着；空 = 至今未了结。写第 N 章时 untilChapter <= N 的条目不再注入。 */
+  untilChapter?: number | null;
 }
 
 export interface Character {
@@ -344,6 +391,8 @@ export interface Character {
   arc: string;
   /** 说话风格 / 口头禅 */
   speechStyle: string;
+  /** 语言基因卡：句式节奏、口头禅、禁说词与标志性小动作（F5，缺省为空对象） */
+  speechProfile: SpeechProfile;
   relations: CharacterRelation[];
   /** 当前状态（动态，档案会更新） */
   currentState: string;
@@ -486,6 +535,10 @@ export interface Foreshadow {
   priority: ForeshadowPriority;
   /** 预期回收章：章节号或一句话排期（可以是还没创建的章节） */
   expectedPayoff: string;
+  /** 埋设章纲锚点：本章章纲里的目标 / 情节节点 / 分场 / 钩子原文；空 = 只绑章节 */
+  plantedBeat: string;
+  /** 回收章纲锚点：同上；空 = 只绑章节 */
+  payoffBeat: string;
   notes: string;
   createdAt: string;
   updatedAt: string;
@@ -719,12 +772,45 @@ export interface EmergenceEvent {
 
 export type ArchiveStatus = "fresh" | "stale" | "pending";
 
+/**
+ * 档案条目的「凭什么成立」，与主题分类正交：
+ * - body_fact 正文写过（缺省，等价旧数据）
+ * - author_setting 作者在设定卡/消息里定的
+ * - speculation 推测，可能是错的
+ * - plan 计划，还没发生
+ * 只有 body_fact / author_setting 能当「已成立事实」进硬契约与注入；
+ * speculation / plan 会带标注进上下文，不参与 L0 派生。
+ */
+export type ArchiveClaim = "body_fact" | "author_setting" | "speculation" | "plan";
+
+export const ARCHIVE_CLAIM_LABEL: Record<ArchiveClaim, string> = {
+  body_fact: "正文事实",
+  author_setting: "作者设定",
+  speculation: "待确认推测",
+  plan: "计划（尚未发生）",
+};
+
 export interface CharacterState {
   name: string;
   /** 本章结束时的状态：位置/伤势/心态/关系变化等 */
   state: string;
   /** 本章发生的变化 */
   changes: string;
+  /** 这条状态的依据（缺省 = 正文事实） */
+  claim?: ArchiveClaim;
+  /**
+   * 质量标记（抽取时写入，旧档案可能没有）：
+   * weak = 这条状态不可用，不注入提示词。占位式（在场/被牵动）或与角色卡的全书终态重复都算。
+   */
+  quality?: "weak";
+  weakReason?: "placeholder" | "stale";
+}
+
+export interface SettingState {
+  title: string;
+  state: string;
+  /** 这条设定变动的依据（缺省 = 正文事实） */
+  claim?: ArchiveClaim;
 }
 
 export interface LedgerEntry {
@@ -759,7 +845,7 @@ export interface StoryArchive {
   /** 本章档案（事实摘要） */
   chapterSummary: string;
   characterStates: CharacterState[];
-  settingStates: { title: string; state: string }[];
+  settingStates: SettingState[];
   ledger: LedgerEntry[];
   timeline: TimelineEntry[];
   foreshadows: { title: string; status: string; note: string }[];
@@ -769,6 +855,28 @@ export interface StoryArchive {
   sourceWordCount: number;
   generatedBy: "ai" | "manual";
   model: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 章节插图：独立图层，不写入正文 HTML。 */
+export interface Illustration {
+  id: ID;
+  novelId: ID;
+  chapterId: ID | null;
+  kind: "scene";
+  /** 实际发给图像模型的 prompt（已拼好画风与角色锚点），便于复现/重试 */
+  prompt: string;
+  negativePrompt: string;
+  model: string;
+  baseUrl: string;
+  width: number;
+  height: number;
+  /** 相对 illustrations/ 目录的文件名；接口不直接回传 */
+  fileName: string;
+  status: "ready" | "failed";
+  error: string;
+  sourceText: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -855,6 +963,7 @@ export type AiFeature =
   | "style-merge"
   | "chapter-sync"
   | "world-snapshot"
+  | "illustration"
   | "custom";
 
 export interface AiUsage {
@@ -1061,6 +1170,8 @@ export interface AiLog {
   novelId: ID | null;
   chapterId: ID | null;
   feature: AiFeature;
+  /** 成本归因阶段（v22 起落库；旧数据在迁移里按 feature 回填） */
+  stage: AiStage;
   provider: string;
   model: string;
   promptTokens: number;
@@ -1075,9 +1186,25 @@ export interface AiLog {
 
 /* ============================== 设置 / 统计 / 导入导出 ============================== */
 
+/** 插图比例。1:1 方形、3:2 横幅、16:9 宽幅；对应尺寸见 lib/illustrations/aspect.ts。 */
+export type IllustrationAspect = "1:1" | "3:2" | "16:9";
+
+/** 图像生成通道：OpenAI 兼容的 /images/generations。默认 Agnes 免费 flash 模型，可改。 */
+export interface ImageSettings {
+  baseUrl: string;
+  model: string;
+  /** 本地存储；读接口做掩码，留空表示不修改 */
+  apiKey: string;
+  /** 默认画风锚点，拼在每次生成前；单本书可用 Novel.illustrationStyle 覆盖 */
+  style: string;
+  /** 生成成功后是否自动插到选中段落之后（默认关，可在设置里打开） */
+  autoInsert: boolean;
+  /** 生成比例，默认方形 */
+  aspect: IllustrationAspect;
+}
+
 export interface AppSettings {
-  theme: "light" | "dark" | "system";
-  /** 界面字号档位（正文字号见 editorFontSize） */
+  theme: "light" | "dark" | "system";  /** 界面字号档位（正文字号见 editorFontSize） */
   uiFont: "standard" | "large" | "xlarge";
   editorFontSize: number;
   editorLineHeight: number;
@@ -1111,6 +1238,8 @@ export interface AppSettings {
   dailyWordGoal: number;
   /** 双模型分工：对话/大纲模型 vs 正文模型 */
   models: ModelSetting;
+  /** 正文按需配图的图像通道 */
+  image: ImageSettings;
   modelThinking?: Record<string, "default" | "off" | ThinkingEffort>;
   /** 自定义智能体人设（AGENTS 里 id=custom 时使用） */
   customAgent: { name: string; role: string; persona: string; greeting: string };
@@ -1146,6 +1275,13 @@ export interface DashboardStats {
   todayCachedInputTokens?:number;
   todayCacheReportedInputTokens?:number;
   todayAiCalls: number;
+  /** 配图张数（成功入账的生成；不计 token，单独计数） */
+  illustrations: number;
+  todayIllustrations: number;
+  /** 分阶段累计花费（只统计文本调用；配图无 token，单独计数） */
+  aiByStage: AiStageSpend[];
+  /** 写日志失败次数：>0 表示这张账可能漏记，界面要说清楚而不是装作完整 */
+  aiLogFailures: number;
   todayPromptTokens: number;
   todayCompletionTokens: number;
   /** 费用单价随统计一起下发，避免客户端设置未加载时「有 token 没有费用」。 */
@@ -1286,6 +1422,7 @@ export const COVER_KEYS = [
 ] as const;
 
 export const AI_FEATURE_LABEL: Record<AiFeature, string> = {
+  illustration: "正文配图",
   chat: "智能体对话",
   continue: "AI 续写",
   expand: "扩写",
@@ -1313,6 +1450,42 @@ export const AI_FEATURE_LABEL: Record<AiFeature, string> = {
   "world-snapshot": "世界快照",
   custom: "自定义任务",
 };
+
+/**
+ * 成本账的阶段：把一次调用归到「规划 / 起草 / 打磨 / 审查 / 记忆 / 设定同步 / 配图 / 对话」，
+ * 用来回答「这一章的钱花在哪一步」。feature 是触发器，stage 是账目口径，两者不合并。
+ */
+export type AiStage =
+  | "planning"
+  | "draft"
+  | "polish"
+  | "review"
+  | "memory"
+  | "entities"
+  | "illustration"
+  | "conversation"
+  | "other";
+
+export const AI_STAGE_LABEL: Record<AiStage, string> = {
+  planning: "规划（大纲 / 章纲 / 起名）",
+  draft: "起草（续写 / 扩写）",
+  polish: "打磨（润色 / 改写 / 去 AI 味）",
+  review: "审查（体检 / 一致性 / 节奏）",
+  memory: "记忆（摘要 / 章纲校准 / 快照）",
+  entities: "设定同步（卡 / 档案提取）",
+  illustration: "配图",
+  conversation: "对话",
+  other: "其他",
+};
+
+/** 成本归因的一行：某个阶段累计花了多少。 */
+export interface AiStageSpend {
+  stage: AiStage;
+  calls: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
 
 export const ARCHIVE_STATUS_LABEL: Record<ArchiveStatus, string> = {
   fresh: "最新",
@@ -1484,6 +1657,15 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   models: {
     chat: { providerId: null, model: "" },
     prose: { providerId: null, model: "" },
+  },
+  image: {
+    baseUrl: "https://apihub.agnes-ai.com/v1",
+    model: "agnes-image-2.5-flash",
+    apiKey: "",
+    style:
+      "电影感叙事插画，主体清晰，环境光影统一，低饱和但不灰暗；不要文字、水印、边框、拼贴、分格漫画。",
+    autoInsert: false,
+    aspect: "1:1",
   },
   customAgent: {
     name: "专属编辑",

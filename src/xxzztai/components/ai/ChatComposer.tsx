@@ -285,20 +285,34 @@ export function ChatComposer({
     }
   };
 
-  /** 文风下拉：5 种常用文风 + 清除 */
+  /** 文风下拉：默认「跟随作品」+ 5 种常用文风覆盖 */
   const styleItems = React.useMemo<DropdownItem[]>(() => {
-    const items: DropdownItem[] = STYLE_OPTIONS.map((option) => ({
-      label: (
-        <span className="flex w-full items-center justify-between gap-2">
-          <span>{tr(option.label)}</span>
-          <span className="text-[10px] text-ink-4">{tr(option.hint)}</span>
-        </span>
-      ),
-      icon: style === option.value ? <Check className="size-3.5" /> : undefined,
-      onSelect: () => onStyleChange?.(option.value),
-    }));
-    items.push({ separator: true });
-    items.push({ label: tr("清除文风"), disabled: !style, onSelect: () => onStyleChange?.(null) });
+    const items: DropdownItem[] = [
+      {
+        // 「不选」不是没设置，而是明确跟随作品自己的文风基准——要把它写出来，别让作者猜。
+        label: (
+          <span className="flex w-full items-center justify-between gap-2">
+            <span>{tr("跟随作品（默认）")}</span>
+            <span className="text-[10px] text-ink-4">{tr("用作品的文风基准")}</span>
+          </span>
+        ),
+        icon: style ? undefined : <Check className="size-3.5" />,
+        onSelect: () => onStyleChange?.(null),
+      },
+      { separator: true },
+    ];
+    for (const option of STYLE_OPTIONS) {
+      items.push({
+        label: (
+          <span className="flex w-full items-center justify-between gap-2">
+            <span>{tr(option.label)}</span>
+            <span className="text-[10px] text-ink-4">{tr(option.hint)}</span>
+          </span>
+        ),
+        icon: style === option.value ? <Check className="size-3.5" /> : undefined,
+        onSelect: () => onStyleChange?.(option.value),
+      });
+    }
     return items;
   }, [onStyleChange, style, tr]);
 
@@ -430,7 +444,7 @@ export function ChatComposer({
               trigger={
                 <span className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-3 transition-colors duration-150 hover:border-accent/30 hover:text-ink">
                   <Palette className="size-3" />
-                  {style ? tr("文风 · {style}", { style: tr(style) }) : tr("文风")}
+                  {style ? tr("文风 · {style}", { style: tr(style) }) : tr("文风 · 跟随作品")}
                   <ChevronDown className="size-2.5" />
                 </span>
               }

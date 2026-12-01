@@ -65,7 +65,13 @@ export async function checkBackups({ call, api, dbPath, novelId, chapter, qaVolu
     const plain = await exportFile({ scope: "all", preferences })
     const manifest = decode(plain)
     const tableNames = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
-    assert.deepEqual(Object.keys(manifest.rows).sort(), tableNames.map(row => row.name), "Every persistent table must be exported")
+    assert.ok(tableNames.some(row => row.name === "archive_jobs"), "v18 迁移应建出 archive_jobs")
+    // 抽取队列是瞬时状态：不导出（备份里带 pending 会在恢复后重跑并覆盖刚恢复的档案），
+    // 恢复时 chapters 被清空会由外键级联清掉队列行。
+    // 插图只有元数据、图片文件在本地 illustrations/ 目录，不在 JSON 备份里；
+    // 恢复时随 novel 级联清掉，避免恢复出一批指向缺失文件的破损图。
+    const exportedTables = tableNames.filter(row => row.name !== "archive_jobs" && row.name !== "illustrations")
+    assert.deepEqual(Object.keys(manifest.rows).sort(), exportedTables.map(row => row.name), "Every persistent table must be exported")
     assert.equal(manifest.rows.providers.find(row => row.id === provider.id).api_key, "")
     assert.equal(manifest.rows.word_snapshots.find(row => row.date === "2000-01-01").words, 12)
     assert.equal(manifest.preferences.global["foreign-key"], undefined)
@@ -222,11 +228,12 @@ export async function checkBackups({ call, api, dbPath, novelId, chapter, qaVolu
     const restored = await importFile(encrypted, restoreOptions)
     assert.equal(restored.status, 200, JSON.stringify(restored.data))
     assert.equal(restored.data.preferences.global["xxzztai:theme"], "dark")
-    for (const { name } of tableNames) {
+    for (const { name } of exportedTables) {
       const rows = db.prepare(`SELECT * FROM "${name}" ORDER BY rowid`).all()
         .map(row => ({ ...row, ...(name === "providers" ? { api_key: "" } : {}) }))
       assert.deepEqual(rows, manifest.rows[name], `Full restore must round-trip ${name}`)
     }
+    assert.deepEqual(db.prepare('SELECT * FROM "archive_jobs"').all(), [], "恢复后队列应清空，避免重跑覆盖刚恢复的档案")
     assert.equal((await api("GET", novelRoute)).data.title, original.title)
     assert.equal((await api("GET", `/novels/${copyId}`)).status, 404)
     assert.equal((await api("GET", "/settings")).data.defaultContext.contextBudget, 12000)

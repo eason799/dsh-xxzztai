@@ -113,18 +113,17 @@ const fieldBase =
 function FieldLabel({ id, label, hint, error }: { id?: string; label?: React.ReactNode; hint?: React.ReactNode; error?: string | null }) {
   if (!label && !hint && !error) return null;
   return (
-    <div className="mb-1.5 flex items-baseline justify-between gap-3">
+    <div className="mb-1.5">
+      {/* 标签独占一行：长标签（如「全书目标字数（可选）」）不再被右侧提示挤成「…（可 / 选）」两行 */}
       {label ? (
-        <label htmlFor={id} className="text-[13px] font-medium text-ink-2">
+        <label htmlFor={id} className="block text-[13px] font-medium leading-snug text-ink-2">
           {label}
         </label>
-      ) : (
-        <span />
-      )}
+      ) : null}
       {error ? (
-        <span className="text-[12px] text-danger">{error}</span>
+        <p className="mt-0.5 text-[12px] leading-snug text-danger">{error}</p>
       ) : hint ? (
-        <span className="text-[12px] text-ink-3">{hint}</span>
+        <p className="mt-0.5 text-[12px] leading-snug text-ink-3">{hint}</p>
       ) : null}
     </div>
   );
