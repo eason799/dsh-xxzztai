@@ -8,17 +8,17 @@ import {
   buildExportResponse,
   dateStamp,
   safeFileName,
+  SCOPE_LABEL,
   type ExportScope,
   type ExportVolumeGroup,
 } from "@/app/api/_lib/export";
+import { buildEpub, type EpubResult } from "@/app/api/_lib/epub";
 import { queryParam } from "@/app/api/_lib/http";
 import { readIllustrationFile } from "@/lib/illustrations/storage";
 import { buildZip, type ZipEntry } from "@/app/api/_lib/zip";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const SCOPE_LABEL: Record<ExportScope, string> = { book: "全书", volume: "分卷", chapter: "单章" };
 
 /** 把 Markdown 里的插件图片地址换成 zip 内的相对路径；文件缺失时给一行可见提示，不留下死链。 */
 function rewriteIllustrationLinks(body: string, paths: Map<string, string>): string {
@@ -63,14 +63,22 @@ async function buildZipBody(
   };
 }
 
-function zipResponse(body: { bytes: Uint8Array; fileName: string }): Response {
+function binaryResponse(body: Uint8Array, fileName: string, contentType: string, asciiExt: string): Response {
   const headers = new Headers({
-    "Content-Type": "application/zip",
-    "Content-Disposition": `attachment; filename="xxzztai-${dateStamp()}.zip"; filename*=UTF-8''${encodeURIComponent(body.fileName)}`,
+    "Content-Type": contentType,
+    "Content-Disposition": `attachment; filename="xxzztai-${dateStamp()}.${asciiExt}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
     "Cache-Control": "no-store",
   });
-  const arrayBuffer = body.bytes.buffer.slice(body.bytes.byteOffset, body.bytes.byteOffset + body.bytes.byteLength) as ArrayBuffer;
+  const arrayBuffer = body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer;
   return new Response(arrayBuffer, { status: 200, headers });
+}
+
+function zipResponse(body: { bytes: Uint8Array; fileName: string }): Response {
+  return binaryResponse(body.bytes, body.fileName, "application/zip", "zip");
+}
+
+function epubResponse(body: EpubResult): Response {
+  return binaryResponse(body.bytes, body.fileName, "application/epub+zip", "epub");
 }
 
 export const GET = handle<{ novelId: string }>(async (request, { params }) => {
@@ -80,14 +88,14 @@ export const GET = handle<{ novelId: string }>(async (request, { params }) => {
   const formatRaw = queryParam(request, "format");
   const scopeRaw = queryParam(request, "scope");
   const packRaw = queryParam(request, "pack");
-  if (formatRaw && formatRaw !== "md" && formatRaw !== "txt") {
-    return bad("format 仅支持 md 或 txt");
+  if (formatRaw && formatRaw !== "md" && formatRaw !== "txt" && formatRaw !== "epub") {
+    return bad("format 仅支持 md、txt 或 epub");
   }
   if (scopeRaw && scopeRaw !== "book" && scopeRaw !== "volume" && scopeRaw !== "chapter") {
     return bad("scope 仅支持 book、volume 或 chapter");
   }
   if (packRaw && packRaw !== "zip") return bad("pack 仅支持 zip");
-  const format = asExportFormat(formatRaw);
+  const format = formatRaw === "epub" ? "epub" : asExportFormat(formatRaw);
   const scope = asExportScope(scopeRaw);
   const pack = packRaw === "zip";
   if (pack && format !== "md") return bad("含插图打包只支持 Markdown");
@@ -98,54 +106,66 @@ export const GET = handle<{ novelId: string }>(async (request, { params }) => {
     chapters: item.chapters,
   }));
 
-  const respond = async (
-    chapters: Chapter[],
-    result: ReturnType<typeof buildExport>,
-  ): Promise<Response> => {
-    if (!pack) return buildExportResponse(result);
-    const zip = await buildZipBody(tree.novel, scope, chapters, result.body);
-    if (!zip) return bad("这本书在所选范围内还没有可打包的插图", 404);
-    return zipResponse(zip);
+  /** 按范围取章节组；单章时可能落在某一卷里，也可能没分卷。找不到直接回 404，和旧的导出行为一致。 */
+  const pick = (): { volumes: ExportVolumeGroup[]; looseChapters: Chapter[] } | Response => {
+    if (scope === "book") return { volumes, looseChapters: tree.looseChapters };
+    if (!id) {
+      return bad(scope === "volume" ? "导出分卷需要提供 id（卷 ID）" : "导出单章需要提供 id（章节 ID）");
+    }
+    if (scope === "volume") {
+      const volume = tree.volumes.find((item) => item.id === id);
+      if (!volume) return notFound("卷不存在");
+      return { volumes: [{ volume, chapters: volume.chapters }], looseChapters: [] };
+    }
+    const chapter = volumes.flatMap((group) => group.chapters).find((item) => item.id === id);
+    if (chapter) return { volumes: [], looseChapters: [chapter] };
+    const loose = tree.looseChapters.find((item) => item.id === id);
+    if (!loose) return notFound("章节不存在");
+    return { volumes: [], looseChapters: [loose] };
   };
 
+  const selection = pick();
+  if (selection instanceof Response) return selection;
+
+  if (format === "epub") {
+    const epub = await buildEpub({
+      novel: tree.novel,
+      scope,
+      volumes: selection.volumes,
+      looseChapters: selection.looseChapters,
+      loadImage: async (illustrationId) => {
+        const row = repo.getIllustration(illustrationId);
+        if (!row || row.status !== "ready" || !row.fileName) return null;
+        const file = await readIllustrationFile(row.fileName);
+        return file ? { bytes: file.bytes, mime: file.mime } : null;
+      },
+    });
+    if (!epub) return bad("这本书在所选范围内还没有正文，无法导出 EPUB", 404);
+    return epubResponse(epub);
+  }
+
   if (scope === "book") {
-    const all = volumes.flatMap((group) => group.chapters).concat(tree.looseChapters);
-    return respond(
-      all,
-      buildExport({ novel: tree.novel, format, scope, volumes, looseChapters: tree.looseChapters }),
-    );
-  }
-
-  if (!id) {
-    return bad(scope === "volume" ? "导出分卷需要提供 id（卷 ID）" : "导出单章需要提供 id（章节 ID）");
-  }
-
-  if (scope === "volume") {
-    const volume = tree.volumes.find((item) => item.id === id);
-    if (!volume) return notFound("卷不存在");
-    return respond(
-      volume.chapters,
+    return buildExportResponse(
       buildExport({
         novel: tree.novel,
         format,
         scope,
-        volumes: [{ volume, chapters: volume.chapters }],
-        looseChapters: [],
+        volumes,
+        looseChapters: tree.looseChapters,
       }),
     );
   }
 
-  const chapter = volumes.flatMap((group) => group.chapters).find((item) => item.id === id);
-  if (chapter) {
-    return respond(
-      [chapter],
-      buildExport({ novel: tree.novel, format, scope, volumes: [], looseChapters: [chapter] }),
-    );
-  }
-  const loose = tree.looseChapters.find((item) => item.id === id);
-  if (!loose) return notFound("章节不存在");
-  return respond(
-    [loose],
-    buildExport({ novel: tree.novel, format, scope, volumes: [], looseChapters: [loose] }),
-  );
+  const chapters = selection.volumes.flatMap((group) => group.chapters).concat(selection.looseChapters);
+  const result = buildExport({
+    novel: tree.novel,
+    format,
+    scope,
+    volumes: selection.volumes,
+    looseChapters: selection.looseChapters,
+  });
+  if (!pack) return buildExportResponse(result);
+  const zip = await buildZipBody(tree.novel, scope, chapters, result.body);
+  if (!zip) return bad("这本书在所选范围内还没有可打包的插图", 404);
+  return zipResponse(zip);
 });

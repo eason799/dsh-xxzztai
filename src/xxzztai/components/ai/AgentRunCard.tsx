@@ -10,7 +10,7 @@ import { MaterialPreview } from "@/components/cards/MaterialPreview";
 import { Button, ConfirmDialog, Markdown, Sheet, useToast } from "@/components/ui/kit";
 import { apiGet, apiPatch, notifyDataChanged, useDataChanged } from "@/lib/client/api";
 import { useEditorBridge } from "@/lib/editor/bridge";
-import { countWords, stripHtml } from "@/lib/ui/cn";
+import { countChars, stripHtml } from "@/lib/ui/cn";
 import { diffBlocks, diffInline } from "@/lib/diff/blocks";
 import { chapterReviewSections } from "@/lib/editor/agent-review";
 import { readUnwritten, subscribeUnwritten } from "@/lib/editor/unwritten-archive";
@@ -100,7 +100,7 @@ export function FieldChange({before,after,format=display,wholeValue=false}:{befo
     <div className="whitespace-pre-wrap break-words rounded-md border-l-2 border-jade/35 bg-jade/[0.035] px-2.5 py-2 text-ink-2"><span className="mr-2 text-[10px] text-jade">{tr("改")}</span>{segments.filter(x=>x.type!=="del").map((s,i)=><span key={i} className={s.type==="add"?"bg-jade/15 text-jade":""}>{s.text}</span>)}</div>
   </div>;
 }
-export function AgentRunCard({runId,novelId,initial,thought,liveReply,streaming,disabled=false,onContinue}:{runId:string;novelId:string;initial?:AgentRun;thought?:AgentThought;liveReply?:string;streaming?:boolean;disabled?:boolean;onContinue?:(text:string, runId:string)=>void}) {
+export function AgentRunCard({runId,novelId,initial,thought,liveReply,streaming,disabled=false,onContinue,onResume}:{runId:string;novelId:string;initial?:AgentRun;thought?:AgentThought;liveReply?:string;streaming?:boolean;disabled?:boolean;onContinue?:(text:string, runId:string)=>void;onResume?:(text:string, runId:string)=>void}) {
   const [run,setRun]=React.useState<AgentRun|undefined>(initial);
   const [error,setError]=React.useState("");
   const [expanded,setExpanded]=React.useState<string|null>(null);
@@ -158,17 +158,20 @@ export function AgentRunCard({runId,novelId,initial,thought,liveReply,streaming,
   const materials=live.filter(c=>c.kind!=="chapter");
   const chapters=live.filter(c=>c.kind==="chapter");
   const discussion = run.status==="complete" && !run.changes.length && !run.error;
+  // 旧版本没落 limitReached，只能从收场文案判断，别让已经卡住的历史任务继续没有出口。
+  const hitLimit = Boolean(run.limitReached) || run.summary.includes("步数上限");
   const isBlocked = (change: AgentChange) => Boolean(
     (change.chapterDirectory?.kind === "delete" && change.chapterDirectory.blockers.length) ||
     (change.chapterPair?.kind === "merge" && change.chapterPair.blockers.length),
   );
-  const isPicked=(change:AgentChange)=>!isBlocked(change) && (picked[change.id]??!change.evidence?.length);
+  // 标记「致命」的改动默认不勾选，也不许一键全选带走——三色灯是一票驳回，不是一个标签。
+  const isPicked=(change:AgentChange)=>!isBlocked(change) && change.verdict!=="red" && (picked[change.id]??!change.evidence?.length);
   const verdictLabel=(verdict:"green"|"yellow"|"red")=>tr(verdict==="red"?"致命":verdict==="yellow"?"警告":"通过");
   const verdictControl=(c:AgentChange)=>{
     if(c.state!=="pending") return c.verdict?<span className="shrink-0 rounded-full bg-surface-2 px-1.5 py-0.5 text-[10px] text-ink-3">{verdictLabel(c.verdict)}</span>:null;
     return <select aria-label={tr("复核结论")} value={c.verdict??""} disabled={busy||running||disabled}
       className="shrink-0 rounded border border-line bg-surface px-1 py-0.5 text-[10px] text-ink-3"
-      onChange={event=>{const verdict=event.target.value;if(!verdict)return;void mutate(async()=>apiPatch<AgentRun>(`/api/ai/agent/${run.id}`,{op:"verdict",changeId:c.id,verdict,novelId:run.novelId}));}}>
+      onChange={event=>{const verdict=event.target.value;if(!verdict)return;void mutate(async()=>apiPatch<AgentRun>(`/api/ai/agent/${run.id}`,{op:"verdict",changeId:c.id,verdict,novelId:run.novelId,expectedUpdatedAt:run.updatedAt}));}}>
       <option value="">{tr("未复核")}</option>
       <option value="green">{tr("通过")}</option>
       <option value="yellow">{tr("警告")}</option>
@@ -210,8 +213,8 @@ export function AgentRunCard({runId,novelId,initial,thought,liveReply,streaming,
   };
   const chapterCard=(c:AgentChange)=>{
     const isPending=c.state==="pending";
-    const afterWords=countWords(String(c.after.content||""));
-    const beforeWords=c.before?countWords(String(c.before.content||"")):0;
+    const afterWords=countChars(String(c.after.content||""));
+    const beforeWords=c.before?countChars(String(c.before.content||"")):0;
     const delta=beforeWords?afterWords-beforeWords:afterWords;
     return <div key={c.id} className="border-t border-line/70 px-4 py-4">
       <div className="flex items-center gap-2">
@@ -474,6 +477,10 @@ export function AgentRunCard({runId,novelId,initial,thought,liveReply,streaming,
       {pending.length?<Button variant="primary" size="sm" className="min-h-9 flex-1 justify-center shadow-none" loading={busy} disabled={disabled||!selected.length||selected.some(c=>fields[c.id]?.length===0)} onClick={()=>applySelection(selected)}>{tr("应用选中的 {count} 项",{count:selected.length})}{selected.some(c=>c.op==="delete")?tr("（含删除 {count}）",{count:selected.filter(c=>c.op==="delete").length}):""}</Button>:null}
       {onContinue && ordinaryPending?<button type="button" className="text-[11px] text-ink-3 hover:text-accent" disabled={busy||disabled} onClick={()=>onContinue(tr("请基于这份候选继续修改："), runId)}>{tr("继续修改")}</button>:null}
     </div>:null}
+    {settled && !pending.length && hitLimit && (onResume||onContinue)?<div className="mt-2 flex flex-wrap items-center gap-2">
+      <p className="text-[11px] leading-relaxed text-ink-3">{tr("步数用完了，正文没生成。可以接着上一轮的进度继续写。")}</p>
+      <Button size="sm" variant="secondary" disabled={busy||disabled} onClick={()=>{const text=tr("继续刚才的任务：上一轮读过的资料已列在 previousReferences 里，缺细节按 id 直接补读，不要再从头检索，尽快产出正文候选。");(onResume??onContinue)?.(text,runId);}}>{tr("继续创作")}</Button>
+    </div>:null}
     {confirmation?<ConfirmDialog open danger
       title={tr(confirmation.op==="delete"?(confirmation.changes.some(c => c.chapterPair?.kind === "merge") ? "确认合并章节" : "确认删除"):"丢弃此项")}
       description={confirmation.op==="delete"
@@ -500,7 +507,7 @@ export function AgentRunCard({runId,novelId,initial,thought,liveReply,streaming,
           const change = confirmation.changes[0];
           const reason = rejectReason.trim();
           void mutate(async () => {
-            const result = await apiPatch<AgentRun>(`/api/ai/agent/${run.id}`, { op: "reject", changeId: change.id, novelId: run.novelId, reason });
+            const result = await apiPatch<AgentRun>(`/api/ai/agent/${run.id}`, { op: "reject", changeId: change.id, novelId: run.novelId, reason, expectedUpdatedAt: run.updatedAt });
             setRejectReason("");
             if (change.kind === "blueprint") notifyDataChanged("blueprint-review");
             return result;

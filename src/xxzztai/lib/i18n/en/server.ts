@@ -79,18 +79,20 @@ export const server: Record<string, TranslateValue> = {
   "局部修改需要指定已读取的章节或正文候选": "Read the target chapter or draft before making a local edit.",
   "这项请求只涉及局部修改，请用 patch 引用原句并提供替换文字": "For this local edit, quote the original text and provide the replacement.",
   "本轮已达到处理步数上限。请审阅已生成的候选，也可以点「继续修改」。": "This run reached its step limit. Review the proposed changes or select Continue editing.",
+  "本轮已达到处理步数上限，未生成候选。点「继续」接着写，上一轮读过的资料会带到下一轮。": "This run hit the step limit before preparing a candidate. Select Continue writing; the references read in the previous run are carried over.",
+  "步数将尽，停止检索并直接产出候选": "The step budget is nearly exhausted. Stop searching and prepare a candidate now.",
+  "同一条检索已执行过，结果不会变；请换条件或直接写": "This exact query already ran; its result will not change. Change the query or start writing.",
   "本轮已达到处理步数上限，尚未生成待审阅的候选。": "This run reached its step limit before preparing a change for review.",
   "数据库由更新版本的小说写作台创建，请升级小说写作台后再打开": "This database was created by a newer version of Xxzztai. Update Xxzztai before opening it.",
   "无法创建升级前的数据库备份，升级已停止。请检查磁盘空间和数据库目录的写入权限后重试": "The upgrade stopped because Xxzztai could not back up the database. Check disk space and write permissions for the database folder, then try again.",
   // 客户端兜底
-  "请求失败（{status}）": "Request failed ({status})",
-  "AI 请求失败（{status}）": "AI request failed ({status})",
-  "服务端没有返回流式响应": "The server did not return a stream",
 
   // 请求体与通用参数
   "请求体不能为空": "The request body cannot be empty",
   "请求体必须是 JSON 对象": "The request body must be a JSON object",
   "请求体必须是对象": "The request body must be an object",
+  "请求体必须是 application/json": "The request body must be application/json",
+  "拒绝跨站请求": "Cross-site requests are rejected",
   "请求体不是合法 JSON": "The request body is not valid JSON",
   "需要 JSON 请求": "A JSON request is required",
   "不支持的操作": "Unsupported operation",
@@ -126,6 +128,7 @@ export const server: Record<string, TranslateValue> = {
   // 余额与单价
   "余额查询超时或网络异常，请稍后刷新": "The balance check timed out or the network failed; refresh in a moment",
   "官方单价获取失败，已有单价保持不变": "Couldn't fetch official pricing; the existing prices are unchanged",
+  "官方价格页面暂时无法访问，已有单价保持不变": "The official pricing page could not be reached; the existing prices are unchanged",
 
   // 导入
   "章节分割正则无效": "The chapter split pattern is invalid",
@@ -158,6 +161,8 @@ export const server: Record<string, TranslateValue> = {
   "思考档位无效": "Invalid thinking level",
   "无法在这台机器上打开文件夹，请手动前往：{dataDir}":
     "Couldn't open the folder on this machine; go there manually: {dataDir}",
+  "无法在这台机器上打开文件夹，请手动前往数据目录":
+    "Couldn't open the folder on this machine; open the data folder manually",
 
   // 作品、章节与所属关系
   "作品不存在": "Book not found",
@@ -202,7 +207,6 @@ export const server: Record<string, TranslateValue> = {
   "新建对象必须保留名称字段": "A new item must keep the name field",
   "请指定所属章节、卷或作品": "Specify the chapter, volume, or book it belongs to",
   "要修改的对象不存在": "The item to edit does not exist",
-  "内容没有变化": "Nothing changed",
   "只能删除角色、地点、设定或伏笔条目；正文与大纲请用修改":
     "Only characters, places, lore, and foreshadowing items can be deleted; use Edit for body text and outlines",
   "地点不存在": "Place not found",
@@ -243,7 +247,10 @@ export const server: Record<string, TranslateValue> = {
   "actions 必须是数组": "Actions must be an array",
   "characterArcs 格式不正确": "Character arcs are malformed",
   "feature 不能为空": "Feature is required",
-  "format 仅支持 md 或 txt": "Format must be md or txt",
+  "feature 不受支持": "Unsupported feature",
+  "targetWords 必须是非负数字": "targetWords must be a non-negative number",
+  "后台正在抽取档案，请稍候再恢复整库": "Archive extraction is running in the background. Wait for it to finish before restoring the whole library.",
+  "format 仅支持 md、txt 或 epub": "Format must be md, txt, or epub",
   "limit 必须是 1 到 100 之间的整数": "Limit must be an integer from 1 to 100",
   "models 格式不正确，应为 [{ id, label }] 数组": "Models are malformed; expected an array of id/label objects",
   "relations 格式不正确": "Relations are malformed",
@@ -256,6 +263,8 @@ export const server: Record<string, TranslateValue> = {
   "伏笔标题不能为空": "Foreshadowing title is required",
   "会话标题不能为空": "Conversation title is required",
   "作品标题不能为空": "Book title is required",
+  "截止日期格式应为 YYYY-MM-DD": "The deadline must use the YYYY-MM-DD format",
+  "截止日期不是一个存在的日期": "That deadline is not a real date",
   "内置预设不可删除，可通过 PATCH 停用": "Built-in presets cannot be deleted; disable them with PATCH instead",
   "卷不存在": "Volume not found",
   "卷不存在或不属于该作品": "Volume not found in this book",
@@ -265,6 +274,14 @@ export const server: Record<string, TranslateValue> = {
   "文件内容为空": "The file is empty",
   "文件过大，最大支持 20MB": "File too large; the maximum is 20 MB",
   "服务名称不能为空": "Service name is required",
+  "Base URL 必须是字符串": "Base URL must be a string",
+  "Base URL 必须是 http(s) 地址": "Base URL must be an http(s) URL",
+  "Base URL 必须是合法的地址": "Base URL must be a valid URL",
+  "Base URL 缺少主机名": "Base URL has no host",
+  "Base URL 不能指向未指定地址": "Base URL cannot point at an unspecified address",
+  "Base URL 不能指向链路本地地址": "Base URL cannot point at a link-local address",
+  "Base URL 必须使用 https（只有本机或内网地址可以用 http）":
+    "Base URL must use https (http is only allowed for local or private-network addresses)",
   "未识别到任何章节": "No chapters were detected",
   "档案不存在": "Archive entry not found",
   "模型服务不存在": "Model service not found",
@@ -273,6 +290,7 @@ export const server: Record<string, TranslateValue> = {
   "消息不存在": "Message not found",
   "消息分页游标无效": "Invalid message page cursor",
   "父级设定不存在或不属于该作品": "Parent entry not found in this book",
+  "父级设定形成循环": "Parent entries form a cycle",
   "父级设定不能是自身": "An entry cannot be its own parent",
   "示例作品创建失败": "Failed to create the sample book",
   "章节标题不能为空": "Chapter title is required",
@@ -287,6 +305,7 @@ export const server: Record<string, TranslateValue> = {
   "写了临时情绪就要给一个 1-5 的权重": "A transient emotion needs a weight from 1 to 5",
   "锚点不存在": "Anchor not found",
   "锚点标题最多 80 个字": "Anchor title is limited to 80 characters",
+  "锚点标题不能为空": "Anchor title is required",
   "锚点约束最多 400 个字": "Anchor constraint is limited to 400 characters",
   "锚点已有新修改，请重新打开并核对后保存": "This anchor changed elsewhere; reopen it, review, and save again",
   "设定不存在": "Entry not found",
@@ -296,6 +315,8 @@ export const server: Record<string, TranslateValue> = {
   "章节版本不存在": "Chapter version not found",
   "章节已有新修改，请重新打开后再操作": "This chapter changed elsewhere. Reopen it before continuing.",
   "expectedUpdatedAt不能为空": "A chapter revision is required",
+  "expectedUpdatedAt 必须是字符串": "expectedUpdatedAt must be a string",
+  "任务已有新修改，请刷新后重试": "This task has newer changes. Refresh and try again",
   "章节已有新修改。请复制需要保留的内容，再打开已保存版本合并。": "This chapter changed elsewhere. Copy the text you want to keep, then open the saved version and merge your changes.",
   "资料已有新修改，请重新打开并核对后保存": "This entry changed elsewhere; reopen it, review, and save again",
   "预设不存在": "Preset not found",
@@ -361,6 +382,7 @@ export const server: Record<string, TranslateValue> = {
   "导出单章需要提供 id（章节 ID）": "Exporting a chapter requires an id (the chapter ID)",
   "pack 仅支持 zip": "pack only supports zip",
   "含插图打包只支持 Markdown": "Illustration packaging is only available for Markdown",
+  "这本书在所选范围内还没有正文，无法导出 EPUB": "This book has no text in the selected range, so there is nothing to put in an EPUB",
   "这本书在所选范围内还没有可打包的插图": "This book has no illustrations to package in the selected scope",
   "chapters 必须是非空数组": "chapters must be a non-empty array",
   "章节格式不正确": "Malformed chapter entry",
@@ -378,8 +400,14 @@ export const server: Record<string, TranslateValue> = {
   "AGENTS 配置缺失：至少需要保留主编（supervisor）":
     "The AGENTS configuration is missing: the supervisor (chief editor) must be kept.",
   "内置预设缺失": "A built-in preset is missing",
-  "正文不足 200 字，先写满再校准章纲": "The prose is under 200 words. Write more before syncing the outline.",
+  "正文不足 200 字，先写满再校准章纲": "The prose is under 200 characters. Write more before syncing the outline.",
   "复核结论不合法": "The review verdict is invalid",
+  "复核结论为「致命」的改动不能应用：请按复核意见改掉，或把它标记为驳回":
+    "Changes marked \"fatal\" (red) can't be applied. Fix them per the review note, or mark them rejected.",
+  "定稿被拦下：还有致命项（设定冲突或未成年人相关内容）没处理，请先到记忆体检里处理红色项":
+    "Finalizing was blocked: fatal items (story conflicts, or content involving minors) are unresolved. Clear the red items in Memory Check first.",
+  "hooks 必须是数组": "hooks must be an array",
+  "钩子必须是字符串或 { kind, text } 对象": "Each hook must be a string or a { kind, text } object",
   "上下文预算必须是非负数字": "The context budget must be a non-negative number",
   // F5 语言基因卡的请求体校验（app/api/characters）。
   "语言基因格式不正确：口头禅与禁说词必须是字符串数组":
@@ -406,9 +434,24 @@ export const server: Record<string, TranslateValue> = {
   "image 必须是对象": "image must be an object",
   "图像 Base URL 必须是字符串": "Image Base URL must be a string",
   "图像 Base URL 必须是 http(s) 地址": "Image Base URL must be an http(s) URL",
+  "图像 Base URL 不能为空": "Image Base URL is required",
+  "图像 Base URL 缺少主机名": "Image Base URL has no host",
+  "图像 Base URL 不能指向未指定地址": "Image Base URL cannot point at an unspecified address",
+  "图像 Base URL 不能指向链路本地地址": "Image Base URL cannot point at a link-local address",
+  "图像 Base URL 必须使用 https（只有本机或内网地址可以用 http）":
+    "Image Base URL must use https (http is only allowed for local or private-network addresses)",
+  // 图像客户端出站策略（lib/ai/image-client）。
+  "图像服务返回的图片地址无效": "The image service returned an invalid image URL",
+  "图像服务返回了跨域的图片地址，已拒绝下载": "The image service returned a cross-origin image URL; the download was refused",
+  "图像服务地址无效": "The image service URL is invalid",
+  "连不上图像服务，请检查 Base URL 与网络": "Cannot reach the image service. Check the Base URL and your network",
+  "下载生成图失败，请重试一次": "Failed to download the generated image. Please try once more",
   "图像模型必须是字符串": "Image model must be a string",
   "图像模型不能为空": "Image model cannot be empty",
   "画风必须是字符串": "Style must be a string",
   "图像 Key 必须是字符串": "Image key must be a string",
   "自动插入开关必须是布尔值": "Auto-insert setting must be a boolean",
+  "画幅比例只支持 1:1 / 2:3 / 3:2 / 16:9": "Aspect ratio must be one of 1:1 / 2:3 / 3:2 / 16:9",
+  "涌现干预档位": "Emergence mode",
+  "ids 必须是字符串数组": "ids must be an array of strings",
 }

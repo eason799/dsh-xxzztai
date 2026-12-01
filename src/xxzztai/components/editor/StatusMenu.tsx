@@ -26,12 +26,16 @@ const STATUS_ORDER: ChapterStatus[] = ["draft", "revising", "done"];
 interface StatusMenuProps {
   status: ChapterStatus;
   onChange: (status: ChapterStatus) => void;
+  /** 发布台账：已上架的日期（YYYY-MM-DD）；空串 = 还没发布 */
+  publishedAt?: string;
+  /** 切换发布状态（标记今天发布 / 撤销标记） */
+  onTogglePublish?: () => void;
   disabled?: boolean;
   className?: string;
 }
 
-/** 章节状态徽标 + 下拉切换 */
-export function StatusMenu({ status, onChange, disabled, className }: StatusMenuProps) {
+/** 章节状态徽标 + 下拉切换（定稿与发布是两件事，分两个动作） */
+export function StatusMenu({ status, onChange, publishedAt = "", onTogglePublish, disabled, className }: StatusMenuProps) {
   const tr = useT();
   const items: DropdownItem[] = STATUS_ORDER.map((value) => ({
     onSelect: () => onChange(value),
@@ -43,6 +47,18 @@ export function StatusMenu({ status, onChange, disabled, className }: StatusMenu
       </span>
     ),
   }));
+  if (onTogglePublish) {
+    items.push({
+      onSelect: onTogglePublish,
+      label: (
+        <span className="flex w-full items-center gap-2">
+          <span className={cn("size-1.5 rounded-full", publishedAt ? "bg-ink-4" : "bg-success")} aria-hidden />
+          <span>{publishedAt ? tr("撤销发布标记") : tr("标记已发布（今天）")}</span>
+          {publishedAt ? <span className="ml-auto text-[10.5px] text-ink-4">{publishedAt.slice(5)}</span> : null}
+        </span>
+      ),
+    });
+  }
 
   return (
     <Dropdown
@@ -64,6 +80,7 @@ export function StatusMenu({ status, onChange, disabled, className }: StatusMenu
         >
           <span className={cn("size-1.5 rounded-full", STATUS_DOT_CLASS[status])} aria-hidden />
           {tr(CHAPTER_STATUS_LABEL[status])}
+          {publishedAt ? <span className="size-1 rounded-full bg-success" aria-label={tr("已发布")} title={tr("已发布 {date}", { date: publishedAt })} /> : null}
           <ChevronDown className="size-3 opacity-60" aria-hidden />
         </button>
       }

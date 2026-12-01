@@ -25,8 +25,9 @@ const labels: Record<string, string> = {
   organize_chapters: "准备批量整理章节",
 }
 
-const MAX_ROUNDS = 20
-const MAX_CALLS = 60
+const MAX_ROUNDS = 30
+const MAX_CALLS = 90
+const READ_ONLY_TOOLS = new Set(["search", "read", "delegate"])
 const writingTools = new Set(["write", "edit_prose", "delete", "split_chapter", "move_chapter", "rename_chapter", "delete_chapter", "merge_chapters", "move_chapter_blocks", "organize_chapters"])
 const REASON_ERROR = "改动原因须逐字引用本轮作者指令，请核对后重试"
 
@@ -62,6 +63,10 @@ export async function* runTools(input: {
   const tailRecovery = new Map<string, string>()
   let callsMade = 0
   let outputRetry = false
+  // 只提醒一次：临近步数上限还在检索时，逼模型收手去产出候选。
+  let budgetNudged = false
+  // 同一条检索被模型原样重放时，结果不会变；记次数，别让它把预算耗在复读上。
+  const readRepeats = new Map<string, number>()
 
   const failure = (key: string, tool: string, title: string, error: Operation) => {
     failures.set(key, { tool, title, error })
@@ -73,7 +78,11 @@ export async function* runTools(input: {
     attempts.delete(key)
   }
   const assertReason = (reason: string, key: string) => {
-    if (!reason.trim() || !request.message.includes(reason)) {
+    // 只要求「是作者原话的子串」时，填一个字就能过；引用至少要到词组长度，
+    // 短指令（如「续写」）必须整句原样引用。
+    const minimum = Math.min(4, request.message.trim().length)
+    const text = reason.trim()
+    if (!text || text.length < minimum || !request.message.includes(text)) {
       throw new ApiError(REASON_ERROR, 400)
     }
     recovered(`${key}:reason`)
@@ -382,6 +391,17 @@ export async function* runTools(input: {
         messages.splice(initial, next - initial)
       }
     }
+    const roundsLeft = MAX_ROUNDS - round
+    const callsLeft = MAX_CALLS - callsMade
+    if (!budgetNudged && !run.changes.length && (roundsLeft <= 5 || callsLeft <= 15)) {
+      budgetNudged = true
+      // 走查真实任务时出现过：整轮 38 次检索、0 个候选，最后只回一句「已达步数上限」。
+      // 提前一轮把「该收手了」说清楚，比事后给作者一个空结果有用。
+      messages.push({
+        role: "user",
+        content: `【步数提醒】本轮只剩 ${roundsLeft} 轮 / ${callsLeft} 次工具调用，还没有任何待审候选。停止继续检索或重复读取：用已经读到的材料立刻调用 edit_prose（或 write / organize_chapters）产出候选；确实缺关键材料时最多再读 1 项。继续检索到耗尽，作者拿不到任何正文。`,
+      })
+    }
     let text = ""
     let reasoning = ""
     let calls: NativeToolCall[] = []
@@ -428,6 +448,34 @@ export async function* runTools(input: {
       run.steps.push(step)
       checkpoint()
       yield { type: "agent", run }
+      if (READ_ONLY_TOOLS.has(call.name)) {
+        const signature = `${call.name}:${call.input}`
+        const repeats = (readRepeats.get(signature) ?? 0) + 1
+        readRepeats.set(signature, repeats)
+        if (repeats > 2) {
+          step.status = "error"
+          step.detail = "同一条检索已执行过，结果不会变；请换条件或直接写"
+          messages.push({ role: "tool", toolCallId: call.id, toolError: true,
+            content: JSON.stringify({ ok: false, error: { code: "DUPLICATE_READ", message: step.detail },
+              hint: "The same query already returned this result. Change the query, or write with the material you have." }) })
+          checkpoint()
+          yield { type: "agent", run }
+          continue
+        }
+      }
+      // 步数将尽又还没有候选：不再执行只读工具，把最后几次机会留给写作，
+      // 否则模型会一直检索到上限，作者一个字也拿不到。
+      if (budgetNudged && !run.changes.length && READ_ONLY_TOOLS.has(call.name)
+          && (MAX_ROUNDS - round <= 2 || MAX_CALLS - callsMade <= 6)) {
+        step.status = "error"
+        step.detail = "步数将尽，停止检索并直接产出候选"
+        messages.push({ role: "tool", toolCallId: call.id, toolError: true,
+          content: JSON.stringify({ ok: false, error: { code: "STEP_BUDGET", message: step.detail },
+            hint: "Call edit_prose or write now with what you already read." }) })
+        checkpoint()
+        yield { type: "agent", run }
+        continue
+      }
       let result = yield* execute(call, step)
       if (step.status === "running") step.status = "complete"
       if (result.ok !== false && !writingTools.has(call.name) && JSON.stringify(result).length > TOOL_RECEIPT_LIMIT + 3000) {
@@ -441,6 +489,9 @@ export async function* runTools(input: {
     }
   }
 
+  run.limitReached = true
   run.incomplete = Math.max(1, failures.size)
-  run.summary = "本轮已达到处理步数上限。"
+  run.summary = run.changes.some(change => change.state === "pending")
+    ? "本轮已达到处理步数上限。请审阅已生成的候选，也可以点「继续修改」。"
+    : "本轮已达到处理步数上限，未生成候选。点「继续」接着写，上一轮读过的资料会带到下一轮。"
 }

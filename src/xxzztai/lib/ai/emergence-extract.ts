@@ -169,6 +169,8 @@ export function normalizeEmergence(raw: unknown, knownNames?: Set<string>): Emer
       description: description.slice(0, 600),
       causality: str(source.causality).slice(0, 400),
       worldDelta: str(source.worldDelta).slice(0, 400),
+      place: str(source.place).slice(0, 80),
+      storyTime: str(source.storyTime).slice(0, 60),
       consequences: cleanList(source.consequences, 4),
       actors: cleanList(source.actors, 6),
       outlook: normalizeOutlook(source.outlook),
@@ -192,7 +194,13 @@ export function normalizeEmergenceProposal(
   const action = str(record.action);
   if (!intent || !action) return null;
   const claimed = str(record.character);
-  const character = knownNames.has(claimed) ? claimed : characterName;
+  // 提议的身份只认「这次调用的角色」，不接受模型自报的别的名字。
+  // 以前拿全书角色名做白名单：A 的提议只要写了 B 的名字就会被存成 B，
+  // 反应回合于是拿 B 的卡去反应 A 的提议；两条都自称 B 时 B 被反应两次、A 一次没有。
+  // 模型偶尔会把名字写错/写成别名，那不该改变身份，只该忽略。
+  void claimed;
+  void knownNames;
+  const character = characterName;
   const driverRaw = str(record.driver);
   const driver = (DRIVERS.has(driverRaw) ? driverRaw : "goal") as EmergenceDriver;
   return {
@@ -247,6 +255,7 @@ export const EMERGENCE_AGENT_PROMPT = `你只扮演下面这一位角色，不�
 - 核心执念是硬约束：可以违背它，但必须在 cost 里写清代价（失去什么、怎么解释自己）；不许无声地换一个人。
 - 关系债要么被兑现、要么被加码；由关系债驱动时，在 debt 里写清欠谁 / 恨谁 / 瞒谁。
 - 你按自己的目标、恐惧、执念、自我叙事做决定，不为推动剧情而降智、不配合作者的心意。
+- 你的行动从「当前位置」出发；要换地方，就在 action 里写清怎么去、花了多久。状态是失踪/已死亡时，不要凭空出现在任何场景里。
 - 你愿意为目标付出代价；写清代价是什么（cost）。
 - 先写你对当前局面的判断（stance）：你看到什么、最怕什么、觉得谁会先动。
 - 最后写出你的盲点（blindSpot）：你以为是真、但可能错的地方。
@@ -274,6 +283,8 @@ export const EMERGENCE_AGGREGATE_RULES = `下面是各角色按自己的认知�
 - 公开与私有要分清：只有 action 是互相可见的；intent、cost、blindSpot 是私有底牌，事件里不能让人物凭空知道别人的私心。
 - 谁的误判推动了事件，就在 causality 里点名（「A 误以为 B 知道」这类）。
 - 不许让角色突然知情：某角色要获得新信息，必须由事件本身给出信息来源。
+- 时空要落地：每条候选必须写清 place（在哪发生，用世界里的具体地点）与 storyTime（故事内时间，承接正典事件流的时序，不要用「某天」）。
+- 同一事件的 actors 必须能同时在场：某人当前位置与 place 不同时，要在 causality 里写清他为什么会到场；已死亡的角色不能作为行动者，只能被谈论、被回忆或作为尸体出现。
 - 每条候选至少回写一个角色的状态、当前目标、认知、记忆或关系债（effects），除非这件事确实没有改变任何角色。
 - actors 只写真正动手或被迫卷入的角色名，必须是上面出现过的名字。`;
 

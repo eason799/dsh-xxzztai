@@ -12,6 +12,7 @@
  */
 import {
   FORESHADOW_ADVANCE_LIMITS,
+  FORESHADOW_CLEANUP_THRESHOLD,
   FORESHADOW_PRIORITY_LABEL,
   type Character,
   type Chapter,
@@ -23,6 +24,7 @@ import {
 import { stripHtml } from "@/lib/ui/cn";
 import type { TranslateParams } from "@/lib/i18n/core";
 import {
+  claimIsEstablished,
   collectHardContracts,
   countHardContractTypes,
   deriveArchiveContracts,
@@ -30,9 +32,19 @@ import {
   selectHardContracts,
   unregisteredDerivedContracts,
 } from "./hard-contract";
+import { HOOK_KIND_LABEL, type ChapterBlueprint, type HookKind } from "@/lib/types";
 import { containsQuote, extractQuoteAnchors } from "./quote";
 import { countUnusableStates } from "./state-quality";
+import { COMPLIANCE_CATEGORY_LABEL, scanNovelCompliance, type ComplianceHit } from "./compliance";
+import { computePublishLedger } from "@/lib/publish-ledger";
 import type { ArchiveJob } from "@/lib/archive-jobs";
+
+/** 「这个角色本人死了」的表述。刻意不含「击杀/击杀数」这类及物动词，避免把杀别人误判成自己死亡。 */
+const DEATH_WORDS = /(?:死亡|死了|身亡|阵亡|殒命|殒身|毙命|遇害|被杀|身死|气绝|伏诛|处死|处决|自尽|自刎|殉职|殉难|陨落)/;
+/** 复活依据：出现这些词就撤销死亡记录，不判冲突。 */
+const REVIVAL_WORDS = /(?:复活|复生|重生|转世|夺舍|借尸|还魂|回魂|诈死|假死|未死|没死|起死回生|死而复生)/;
+/** 死后描写：写的是尸体、葬礼、墓碑，人物并没有「又在行动」，不算把死人说活。 */
+const CORPSE_WORDS = /(?:尸体|遗体|尸首|尸身|下葬|入土|安葬|葬礼|灵堂|守灵|骨灰|墓碑|追悼|遗物)/;
 
 export type HealthSeverity = "block" | "warn" | "info";
 
@@ -43,9 +55,15 @@ export type HealthIssueCode =
   | "ARCHIVE_JOB_PENDING"
   | "ARCHIVE_JOB_FAILED"
   | "CONFLICT_PENDING"
+  | "DEATH_CONFLICT"
+  | "HOOK_MISSING"
+  | "HOOK_REPEAT"
   | "FORESHADOW_OVERDUE"
+  | "FORESHADOW_OVERLOAD"
   | "UNREGISTERED_HARD_FACT"
   | "L0_OVERLOAD"
+  | "COMPLIANCE_RISK"
+  | "PUBLISH_STALE"
   | "QUOTE_NOT_FOUND";
 
 /** 跳转目标：档案面板可精确定位到章节；孤儿档案按档案 id 打开。 */
@@ -84,6 +102,14 @@ export interface MemoryHealthInput {
   currentChapterIndex: number | null;
   /** 档案抽取队列（P0-3）；不传则跳过队列相关的体检项 */
   archiveJobs?: ArchiveJob[];
+  /** 章纲（钩子检查用）；不传则跳过钩子相关的体检项 */
+  blueprints?: ChapterBlueprint[];
+  /** 作品设置里的「过审追加词表」（平台回传的退稿词）；不传只扫内置词表 */
+  complianceWords?: string[];
+  /** 更新节奏原文（「日更 4000 字」这类）；不传则跳过断更提醒 */
+  updateFreq?: string;
+  /** 今天的日期键（YYYY-MM-DD），便于测试固定时间；不传取服务端当天 */
+  todayKey?: string;
 }
 
 export interface MemoryHealthReport {
@@ -169,6 +195,56 @@ export function computeMemoryHealth(input: MemoryHealthInput): MemoryHealthRepor
   }
   if (conflictArchives.length === 0) passed.push({ message: "没有待确认冲突" });
 
+  /* ---------- DEATH_CONFLICT（block）：已记录死亡的人，在后面的档案里又动了 ---------- */
+  // 百章连载最典型的崩盘点，也是「体检能算、定稿不看」最该补上的一道闸门。
+  // 只认「档案里写了死」这一条硬凭据：角色卡标了已死、但档案里没有死亡记录的，
+  // 无法判断他死在第几章（可能第 60 章才死，前 59 章当然在行动），不做判定。
+  const orderedArchives = input.archives
+    .filter((archive) => archive.status !== "stale")
+    .flatMap((archive) => {
+      const index = archive.chapterId ? chapterIndexById.get(archive.chapterId) : undefined;
+      return index === undefined ? [] : [{ archive, index }];
+    })
+    .sort((left, right) => left.index - right.index);
+  const deathAt = new Map<string, { chapter: number; title: string }>();
+  for (const { archive, index } of orderedArchives) {
+    for (const item of archive.characterStates) {
+      if (!claimIsEstablished(item.claim)) continue;
+      const name = item.name.trim();
+      const state = item.state.trim();
+      if (!name || !state) continue;
+      if (REVIVAL_WORDS.test(state)) {
+        // 有明确复活依据（复活 / 假死 / 夺舍…）就撤销死亡记录，后续正常行动不算冲突。
+        deathAt.delete(name);
+        continue;
+      }
+      if (DEATH_WORDS.test(state)) {
+        // 只认第一次：后续档案继续写「已死亡」是正常的账，不是新死讯。
+        if (!deathAt.has(name)) deathAt.set(name, { chapter: index, title: archive.chapterTitle });
+        continue;
+      }
+      if (CORPSE_WORDS.test(state)) continue;
+      const death = deathAt.get(name);
+      if (!death || index <= death.chapter) continue;
+      issues.push({
+        code: "DEATH_CONFLICT",
+        severity: "block",
+        message:
+          "第 {dead} 章记录「{name}」已死亡，第 {alive} 章档案却记其「{state}」。没有复活依据时这是把死人说活；确属复活，请在正文写明并把角色卡状态改回来",
+        messageParams: {
+          dead: death.chapter,
+          alive: index,
+          name,
+          state: state.slice(0, 40),
+        },
+        action: { kind: "chapter", id: archive.chapterId as ID },
+      });
+    }
+  }
+  if (deathAt.size > 0 && !issues.some((issue) => issue.code === "DEATH_CONFLICT")) {
+    passed.push({ message: "已死亡角色没有在后续档案里继续行动" });
+  }
+
   /* ---------- ARCHIVE_WEAK_STATE：占位式 / 抄自全书终态的状态行 ---------- */
   const currentStateOf = (name: string): string | undefined => {
     const probe = name.trim();
@@ -236,6 +312,33 @@ export function computeMemoryHealth(input: MemoryHealthInput): MemoryHealthRepor
   }
 
   /* ---------- FORESHADOW_OVERDUE：活跃伏笔超出推进间隔上限 ---------- */
+  // 「距上次推进」不另存字段：每章档案里的 foreshadows 就是推进的落库记录。
+  // 按埋设章起算会把「活了 40 章但一直在推进」的主线伏笔永久标红，告警一多就没人看，
+  // 整套提醒随之失效。这里取「埋设章」与「档案里最后一次推进它」中较晚的那个当锚点。
+  /**
+   * 档案里把同一条伏笔再抄一遍，不算推进。
+   * 抽取模板的词表是 planted|advanced|paid|dropped；只有显式写了「已推进 / 已回收」这类状态，
+   * 才认为这一章真的动过它。不这么收，「复读旧信息不算推进」就只是一句提示词纪律，
+   * 而体检——唯一会提醒这件事的地方——永远数不出来。
+   */
+  const notAdvanced = (status: string): boolean => {
+    const value = status.trim().toLowerCase();
+    return value === "" || value === "planted" || value.includes("埋") || value.includes("未推进");
+  };
+  const lastAdvancedChapterOf = (foreshadow: Foreshadow): number | null => {
+    const title = foreshadow.title.trim();
+    if (!title) return null;
+    let latest: number | null = null;
+    for (const archive of input.archives) {
+      if (archive.status === "stale") continue;
+      const index = archive.chapterId ? chapterIndexById.get(archive.chapterId) : undefined;
+      if (index === undefined) continue;
+      const entry = archive.foreshadows.find((item) => item.title.trim() === title);
+      if (!entry || notAdvanced(entry.status)) continue;
+      if (latest === null || index > latest) latest = index;
+    }
+    return latest;
+  };
   const overdueForeshadows: { foreshadow: Foreshadow; age: number }[] = [];
   if (input.currentChapterIndex !== null) {
     for (const foreshadow of input.foreshadows) {
@@ -243,8 +346,10 @@ export function computeMemoryHealth(input: MemoryHealthInput): MemoryHealthRepor
       if (!foreshadow.plantedChapterId) continue;
       const planted = chapterIndexById.get(foreshadow.plantedChapterId);
       if (planted === undefined) continue;
-      const age = input.currentChapterIndex - planted;
-      // 埋设章是唯一可靠的章距锚点（推进章没有落库字段），按埋设章起算到限。
+      // 推进章可能晚于埋设章，也可能因为插章/挪章序号变化——取两者较晚者，并夹在当前章之前。
+      const advanced = lastAdvancedChapterOf(foreshadow);
+      const anchor = advanced !== null && advanced > planted ? Math.min(advanced, input.currentChapterIndex) : planted;
+      const age = input.currentChapterIndex - anchor;
       if (age >= FORESHADOW_ADVANCE_LIMITS[foreshadow.priority]) {
         overdueForeshadows.push({ foreshadow, age });
       }
@@ -264,6 +369,147 @@ export function computeMemoryHealth(input: MemoryHealthInput): MemoryHealthRepor
     });
   }
   if (overdueForeshadows.length === 0) passed.push({ message: "活跃伏笔都在推进时限内" });
+
+  /* ---------- FORESHADOW_OVERLOAD：活跃伏笔超过清理阈值 ---------- */
+  // 此前这条提醒只写进 AI 提示词（context.ts），作者在界面上永远看不到；
+  // 体检是作者会主动打开的地方，提醒落在这里才算真的提醒。
+  const activeForeshadows = input.foreshadows.filter(
+    (foreshadow) => foreshadow.status === "planted" || foreshadow.status === "advanced",
+  );
+  if (activeForeshadows.length > FORESHADOW_CLEANUP_THRESHOLD) {
+    issues.push({
+      code: "FORESHADOW_OVERLOAD",
+      severity: "warn",
+      message: "活跃伏笔 {count} 条，已超过 {limit} 条的清理阈值：先回收或合并一批，再往下埋",
+      messageParams: { count: activeForeshadows.length, limit: FORESHADOW_CLEANUP_THRESHOLD },
+      details: activeForeshadows.slice(0, 5).map((foreshadow) => foreshadow.title),
+    });
+  } else if (input.foreshadows.length > 0) {
+    passed.push({ message: "活跃伏笔数量在清理阈值内" });
+  }
+
+  /* ---------- HOOK_MISSING / HOOK_REPEAT：章末钩子从「提示词自觉」变成可校验 ---------- */
+  if (input.blueprints) {
+    const blueprintByChapter = new Map(input.blueprints.map((blueprint) => [blueprint.chapterId, blueprint]));
+    const ordered = input.chapters
+      .map((chapter) => ({ chapter, index: chapterIndexById.get(chapter.id) ?? chapter.orderIndex + 1 }))
+      .sort((left, right) => left.index - right.index);
+    const hasHook = (chapterId: string): boolean =>
+      Boolean(blueprintByChapter.get(chapterId)?.hooks.some((hook) => hook.text.trim()));
+
+    const missing = ordered.filter(
+      ({ chapter }) =>
+        chapter.status === "done" &&
+        stripHtml(chapter.content).trim().length > 0 &&
+        !hasHook(chapter.id),
+    );
+    for (const { chapter, index } of missing.slice(0, MAX_ITEMS_PER_CODE)) {
+      issues.push({
+        code: "HOOK_MISSING",
+        severity: "warn",
+        message: "第 {n} 章《{title}》已定稿，但章纲里没有结尾钩子",
+        messageParams: { n: index, title: chapter.title },
+        action: { kind: "chapter", id: chapter.id },
+      });
+    }
+    if (missing.length === 0 && ordered.some(({ chapter }) => chapter.status === "done")) {
+      passed.push({ message: "已定稿的章节，章纲里都写了结尾钩子" });
+    }
+
+    // 连续同型：只看标了类型的钩子，取每章第一条带类型的当代表。
+    // 一百章连更最典型的手感崩坏就是「章章悬念」，靠人记不住，只能让体检数。
+    const typed = ordered.flatMap(({ chapter, index }) => {
+      const kind = blueprintByChapter.get(chapter.id)?.hooks.find((hook) => hook.kind)?.kind;
+      return kind ? [{ kind: kind as HookKind, index }] : [];
+    });
+    const runs: { kind: HookKind; from: number; to: number; count: number }[] = [];
+    for (const entry of typed) {
+      const last = runs[runs.length - 1];
+      if (last && last.kind === entry.kind && entry.index === last.to + 1) {
+        last.to = entry.index;
+        last.count += 1;
+      } else {
+        runs.push({ kind: entry.kind, from: entry.index, to: entry.index, count: 1 });
+      }
+    }
+    const repeated = runs.filter((run) => run.count >= 3);
+    for (const run of repeated) {
+      const fromChapter = ordered.find((item) => item.index === run.from)?.chapter;
+      issues.push({
+        code: "HOOK_REPEAT",
+        severity: "warn",
+        message: "第 {from}–{to} 章连续 {count} 章都用{label}钩子，读者会疲：这一段至少换一型",
+        messageParams: { from: run.from, to: run.to, count: run.count, label: HOOK_KIND_LABEL[run.kind] },
+        ...(fromChapter ? { action: { kind: "chapter" as const, id: fromChapter.id } } : {}),
+      });
+    }
+    if (repeated.length === 0 && typed.length > 0) {
+      passed.push({ message: "章末钩子没有连续同型" });
+    }
+  }
+
+  /* ---------- COMPLIANCE_RISK：过审风险（敏感词 / 血腥 / 未成年 / 违禁 / 涉政） ---------- */
+  // 规则扫描而不是模型判断：定位要能给到「第几段第几字」，退稿后也要能逐条复盘。
+  // 只有未成年人相关记 block（法律红线，定稿闸门会拦）；其余记 warn——
+  // 血腥与犯罪题材本身是正常题材，扫到只说明这里会被人工复审盯上，不等于不能写。
+  const compliance = scanNovelCompliance(
+    chaptersWithContent.map((chapter) => ({ id: chapter.id, title: chapter.title, content: chapter.content })),
+    chapterIndexById,
+    input.complianceWords ?? [],
+  );
+  const hitLine = (hit: ComplianceHit): string => {
+    const where = `第 ${hit.offset + 1} 字`;
+    const kind = COMPLIANCE_CATEGORY_LABEL[hit.category];
+    const flag = hit.obfuscated ? "（字间夹了分隔符，平台分词同样能还原）" : "";
+    return `「${hit.word}」${where} · ${kind}${flag} · ${hit.snippet}`;
+  };
+  for (const scan of compliance.chapters.slice(0, MAX_ITEMS_PER_CODE)) {
+    const words = [...new Set(scan.hits.map((hit) => hit.word))].slice(0, 3).join("、");
+    issues.push({
+      code: "COMPLIANCE_RISK",
+      severity: scan.severity,
+      message: "第 {n} 章《{title}》有 {count} 处过审风险：{words}",
+      messageParams: { n: scan.chapterIndex, title: scan.chapterTitle, count: scan.hits.length, words },
+      details: scan.hits.slice(0, 4).map(hitLine),
+      action: { kind: "chapter", id: scan.chapterId },
+    });
+  }
+  if (compliance.chapters.length > MAX_ITEMS_PER_CODE) {
+    issues.push({
+      code: "COMPLIANCE_RISK",
+      severity: "warn",
+      message: "另有 {count} 章命中过审风险词表",
+      messageParams: { count: compliance.chapters.length - MAX_ITEMS_PER_CODE },
+    });
+  }
+  if (compliance.chapters.length === 0 && chaptersWithContent.length > 0) {
+    passed.push({ message: "成稿没有命中过审风险词表" });
+  }
+
+  /* ---------- PUBLISH_STALE：连载台账（存稿还能撑几天 / 是不是该更新了） ---------- */
+  // 定稿不等于发布。把两个状态混在一起，作者就永远不知道自己手里还有几天存稿，
+  // 断更也就只能事后发现——而断更是掉追读最快的一件事。
+  if (input.updateFreq && input.updateFreq.trim()) {
+    const todayKey = input.todayKey ?? new Date().toLocaleDateString("sv-SE");
+    const ledger = computePublishLedger(input.chapters, input.updateFreq, todayKey);
+    if (ledger.overdue && ledger.daysSincePublish !== null) {
+      issues.push({
+        code: "PUBLISH_STALE",
+        severity: "warn",
+        message: "已 {days} 天没有发新章，按「{freq}」该更新了（存稿 {buffer} 章）",
+        messageParams: {
+          days: ledger.daysSincePublish,
+          freq: input.updateFreq.trim(),
+          buffer: ledger.unpublished,
+        },
+      });
+    } else if (ledger.published > 0 && ledger.cadenceDays > 0) {
+      passed.push({
+        message: "存稿 {count} 章，按「{freq}」可撑 {days} 天",
+        messageParams: { count: ledger.unpublished, freq: input.updateFreq.trim(), days: ledger.bufferDays ?? 0 },
+      });
+    }
+  }
 
   /* ---------- UNREGISTERED_HARD_FACT / L0_OVERLOAD：F1 硬契约兜底 ---------- */
   const hardContractData = {

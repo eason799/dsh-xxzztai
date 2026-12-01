@@ -29,6 +29,8 @@ export const GET = handle<{ novelId: string }>(async (request, { params }) => {
       archives: repo.listArchives(params.novelId),
       characters: repo.listCharacters(params.novelId),
       foreshadows: repo.listForeshadows(params.novelId),
+      // 只读：不 persist 空蓝图，避免对账接口顺手写库。
+      blueprint: repo.getBlueprint(chapter.id, false),
     }),
   );
 });

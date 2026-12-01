@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { stat } from "node:fs/promises"
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { gzipSync, gunzipSync } from "node:zlib"
@@ -29,6 +29,11 @@ export async function checkBackups({ call, api, dbPath, novelId, chapter, qaVolu
       name: "Backup test provider", kind: "deepseek", baseUrl: "https://example.invalid/v1", apiKey: providerKey,
       models: [{ id: "fixture-model", label: "Fixture model" }],
     })).data
+    // 图像 Key 存在 app_settings 的整份 AppSettings 里：不设密码的备份不能把它带走。
+    const imageKey = "fixture-image-private-key"
+    assert.equal((await api("PATCH", "/settings", {
+      image: { baseUrl: "https://images.example.invalid/v1", model: "fixture-image", apiKey: imageKey },
+    })).status, 200)
     for (const [name, id] of [["Library preset", null], ["Book preset", novelId]]) {
       assert.equal((await api("POST", "/presets", { name, novelId: id, feature: "custom", systemPrompt: "Keep the voice." })).status, 201)
     }
@@ -60,6 +65,15 @@ export async function checkBackups({ call, api, dbPath, novelId, chapter, qaVolu
     const decode = file => JSON.parse(gunzipSync(file.subarray(backupHeader.length)).toString("utf8"))
     const encode = manifest => Buffer.concat([backupHeader, gzipSync(JSON.stringify(manifest))])
     const savedChapter = (await api("GET", `/chapters/${chapter.id}`)).data
+    // 插图：元数据在库里、字节在 illustrations/ 目录。备份必须两者一起带走，
+    // 否则整库恢复后只剩一排指向缺失文件的记录。
+    const imageBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64")
+    const imageName = "ill_backup_fixture.png"
+    const imageDir = path.join(path.dirname(dbPath), "illustrations")
+    await mkdir(imageDir, { recursive: true })
+    await writeFile(path.join(imageDir, imageName), imageBytes)
+    db.prepare("INSERT INTO illustrations (id, novel_id, chapter_id, kind, prompt, file_name, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)")
+      .run("ill_backup_fixture", novelId, chapter.id, "scene", "fixture prompt", imageName, "2000-01-01T00:00:00.000Z", "2000-01-01T00:00:00.000Z")
     const version = await api("POST", `/chapters/${chapter.id}/versions`, { expectedUpdatedAt: savedChapter.updatedAt })
     assert.equal(version.status, 201)
     const plain = await exportFile({ scope: "all", preferences })
@@ -68,11 +82,15 @@ export async function checkBackups({ call, api, dbPath, novelId, chapter, qaVolu
     assert.ok(tableNames.some(row => row.name === "archive_jobs"), "v18 迁移应建出 archive_jobs")
     // 抽取队列是瞬时状态：不导出（备份里带 pending 会在恢复后重跑并覆盖刚恢复的档案），
     // 恢复时 chapters 被清空会由外键级联清掉队列行。
-    // 插图只有元数据、图片文件在本地 illustrations/ 目录，不在 JSON 备份里；
-    // 恢复时随 novel 级联清掉，避免恢复出一批指向缺失文件的破损图。
-    const exportedTables = tableNames.filter(row => row.name !== "archive_jobs" && row.name !== "illustrations")
+    // 插图连元数据带字节一起导出（字节放在 manifest.files 里），恢复时写回 illustrations/ 目录。
+    // FTS 索引（chapters_fts 及其 shadow 表）是 chapters 的派生数据，不导出，恢复后由触发器重建。
+    const exportedTables = tableNames.filter(row => !row.name.startsWith("chapters_fts") && row.name !== "archive_jobs")
     assert.deepEqual(Object.keys(manifest.rows).sort(), exportedTables.map(row => row.name), "Every persistent table must be exported")
     assert.equal(manifest.rows.providers.find(row => row.id === provider.id).api_key, "")
+    assert.equal(JSON.stringify(manifest).includes(imageKey), false, "不设密码的备份不能带图像 Key")
+    assert.equal(JSON.parse(manifest.rows.app_settings.find(row => row.key === "app").value).image.apiKey, "")
+    assert(manifest.rows.illustrations.some(row => row.file_name === imageName), "插图元数据要进备份")
+    assert.deepEqual(Buffer.from(manifest.files[imageName], "base64"), imageBytes, "插图字节要进备份")
     assert.equal(manifest.rows.word_snapshots.find(row => row.date === "2000-01-01").words, 12)
     assert.equal(manifest.preferences.global["foreign-key"], undefined)
 
@@ -82,6 +100,16 @@ export async function checkBackups({ call, api, dbPath, novelId, chapter, qaVolu
     assert.equal((await importFile(encrypted)).status, 400)
     assert.equal((await importFile(encrypted, { password: "wrong password" })).status, 400)
     assert.equal((await importFile(encrypted, { password, authorized: false })).status, 415)
+    // 备份里的地址也要过策略：链路本地（云元数据端点）不能跟着备份进库，
+    // 否则导入之后只等作者发起一次 AI 请求，服务端就会带着 Key 去访问它。
+    const hostileProvider = structuredClone(manifest)
+    hostileProvider.rows.providers.find(row => row.id === provider.id).base_url = "http://169.254.169.254/latest"
+    assert.equal((await importFile(encode(hostileProvider))).status, 400)
+    const hostileImageUrl = structuredClone(manifest)
+    const appRow = hostileImageUrl.rows.app_settings.find(row => row.key === "app")
+    const appValue = JSON.parse(appRow.value)
+    appRow.value = JSON.stringify({ ...appValue, image: { ...appValue.image, baseUrl: "http://169.254.169.254/v1" } })
+    assert.equal((await importFile(encode(hostileImageUrl))).status, 400)
     const full = await importFile(encrypted, { password })
     assert.equal(full.status, 200, JSON.stringify(full.data))
     assert.equal(full.data.includesKeys, true)
@@ -94,6 +122,8 @@ export async function checkBackups({ call, api, dbPath, novelId, chapter, qaVolu
     assert.equal(selectedPreview.data.books.length, 2)
     const book = selectedPreview.data.books.find(book => book.id === novelId)
     assert(book.existing && book.chapters > 0 && book.notes > 0 && book.conversations > 0)
+    assert.equal(selectedPreview.data.images, 1, "预览要报出备份里带了几张插图")
+    assert.equal(book.images, 1)
     const options = { fingerprint: selectedPreview.data.fingerprint, ids: [novelId] }
     assert.equal((await importFile(selectedFile, { ...options, mode: "restore" })).status, 400)
     assert.equal((await importFile(plain, { ...options, mode: "copy" })).status, 409)
@@ -112,6 +142,12 @@ export async function checkBackups({ call, api, dbPath, novelId, chapter, qaVolu
     assert.equal((await api("GET", `${copiedVersions}/${copyVersion.id}`)).data.content, savedChapter.content)
     assert.equal((await api("GET", `${copiedVersions}/${version.data.id}`)).status, 404)
     assert.equal(copyChapter.content, (await api("GET", `/chapters/${chapter.id}`)).data.content)
+    // copy 出来的插图必须落在自己的文件名上：跟原作品共用一张，删掉其中一张会把另一张的文件一起删掉。
+    const copyIllustration = db.prepare("SELECT id, file_name FROM illustrations WHERE novel_id = ?").get(copyId)
+    assert(copyIllustration, "副本要带插图记录")
+    assert.equal(copyIllustration.file_name, `${copyIllustration.id}.png`)
+    assert.deepEqual(await readFile(path.join(imageDir, copyIllustration.file_name)), imageBytes, "副本的图要真落盘")
+    assert.deepEqual(await readFile(path.join(imageDir, imageName)), imageBytes, "原作品的图不能被副本挤掉")
     assert.equal(JSON.parse(copied.data.preferences.books[copyId].chapter), copyChapter.id)
     const copyVolume = copyTree.volumes.find(volume => volume.title === qaVolume.title)
     assert.deepEqual(JSON.parse(copied.data.preferences.books[copyId].collapsed), { [copyVolume.id]: true })
@@ -170,11 +206,59 @@ export async function checkBackups({ call, api, dbPath, novelId, chapter, qaVolu
     assert.equal(repeated.status, 200)
     assert.notEqual(Object.keys(repeated.data.preferences.books)[0], copyId)
 
+    // copy 导入也必须是整批提交：写第二本书时失败，前面插进去的书和行都要回滚。
+    // 用触发器强制在 chapters 插入时报错（此时 novels / volumes / 卡片行已经写进去了）。
+    const booksBeforeFailedCopy = (await api("GET", "/novels")).data.items.length
+    const plainPreviewForRollback = await importFile(plain)
+    db.exec("CREATE TRIGGER backup_copy_fixture_abort BEFORE INSERT ON chapters BEGIN SELECT RAISE(ABORT, 'fixture'); END")
+    try {
+      const failedCopy = await importFile(plain, {
+        mode: "copy", ids: [novelId, other.id], fingerprint: plainPreviewForRollback.data.fingerprint,
+      })
+      assert.equal(failedCopy.status, 500)
+      assert.equal((await api("GET", "/novels")).data.items.length, booksBeforeFailedCopy, "copy 导入失败必须整批回滚")
+      assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), [])
+    } finally {
+      db.exec("DROP TRIGGER backup_copy_fixture_abort")
+    }
+
     const migrated = structuredClone(selectedManifest)
     migrated.schema = 5
     delete migrated.rows.codex_order
     delete migrated.rows.chapter_versions
     assert.equal((await importFile(encode(migrated))).status, 200, "Older snapshot schemas are migrated")
+    // v34：字数口径从「只数汉字」改成「含标点」。旧备份里的 word_count 是旧口径，
+    // 导入时必须整体重算——否则作者恢复备份后全书字数凭空少 8%，还得自己加回去。
+    // 这里把所有章节的字数写成 1，导入后必须等于按正文重算的值。
+    const recountSnapshot = structuredClone(selectedManifest)
+    recountSnapshot.schema = 33
+    for (const row of recountSnapshot.rows.chapters) row.word_count = 1
+    const recountFile = encode(recountSnapshot)
+    const recountPreview = await importFile(recountFile)
+    const recounted = await importFile(recountFile, {
+      mode: "copy", ids: [novelId], fingerprint: recountPreview.data.fingerprint,
+    })
+    assert.equal(recounted.status, 200, JSON.stringify(recounted.data))
+    const recountBookId = Object.keys(recounted.data.preferences.books)[0]
+    const recountRows = db.prepare("SELECT content, word_count FROM chapters WHERE novel_id = ?").all(recountBookId)
+    assert.ok(recountRows.length > 0, "重算断言要有章节可查")
+    for (const row of recountRows) {
+      // 与服务端 countChars 同一步骤：块边界换行 → 剥标签 → 解实体（&amp; 最后）→ 去空白 → 计码点。
+      const expected = Array.from(
+        String(row.content ?? "")
+          .replace(/<br\s*\/?>/gi, "\n")
+          .replace(/<\/(p|div|h[1-6]|blockquote|li|tr|hr)>/gi, "\n")
+          .replace(/<[^>]*>/g, "")
+          .replace(/&nbsp;|&#160;/g, " ")
+          .replace(/&lt;/g, "<")
+          .replace(/&gt;/g, ">")
+          .replace(/&quot;/g, '"')
+          .replace(/&#39;/g, "'")
+          .replace(/&amp;/g, "&")
+          .replace(/\s+/g, ""),
+      ).length
+      assert.equal(Number(row.word_count), expected, "旧快照导入必须按含标点口径重算字数")
+    }
     const broken = structuredClone(selectedManifest)
     broken.rows.chapters[0].volume_id = "missing-volume"
     assert.equal((await importFile(encode(broken))).status, 400)
@@ -230,11 +314,25 @@ export async function checkBackups({ call, api, dbPath, novelId, chapter, qaVolu
     assert.equal(restored.data.preferences.global["xxzztai:theme"], "dark")
     for (const { name } of exportedTables) {
       const rows = db.prepare(`SELECT * FROM "${name}" ORDER BY rowid`).all()
-        .map(row => ({ ...row, ...(name === "providers" ? { api_key: "" } : {}) }))
+        .map(row => {
+          // 展开成普通对象：node:sqlite 返回的是 null prototype 对象，深比较会不相等。
+          if (name === "providers") return { ...row, api_key: "" }
+          // 备份里的图像 Key 已被清空，恢复后按「同 baseUrl 就接回本机 Key」的规则填回。
+          if (name === "app_settings") {
+            const value = JSON.parse(row.value)
+            return { ...row, value: JSON.stringify({ ...value, image: { ...value.image, apiKey: "" } }) }
+          }
+          return { ...row }
+        })
       assert.deepEqual(rows, manifest.rows[name], `Full restore must round-trip ${name}`)
     }
+    assert.equal(JSON.parse(db.prepare("SELECT value FROM app_settings WHERE key='app'").get().value).image.apiKey, imageKey,
+      "不设密码的整库恢复要接回本机图像 Key")
     assert.deepEqual(db.prepare('SELECT * FROM "archive_jobs"').all(), [], "恢复后队列应清空，避免重跑覆盖刚恢复的档案")
     assert.equal((await api("GET", novelRoute)).data.title, original.title)
+    // 恢复整库要把图片写回 illustrations/，并清掉没人引用的旧图（副本那份）
+    assert.deepEqual(await readFile(path.join(imageDir, imageName)), imageBytes, "整库恢复要把插图写回目录")
+    assert.deepEqual((await readdir(imageDir)).filter(name => name.endsWith(".png")), [imageName], "恢复后已无人引用的图要被清掉")
     assert.equal((await api("GET", `/novels/${copyId}`)).status, 404)
     assert.equal((await api("GET", "/settings")).data.defaultContext.contextBudget, 12000)
     assert.equal(db.prepare("SELECT api_key FROM providers WHERE id=?").get(provider.id).api_key, providerKey)
@@ -254,6 +352,8 @@ export async function checkBackups({ call, api, dbPath, novelId, chapter, qaVolu
     assert.equal(restoredPlain.status, 200)
     assert.equal(db.prepare("SELECT api_key FROM providers WHERE id=?").get(provider.id).api_key, providerKey,
       "A redacted restore must keep a matching local credential")
+    assert.equal(JSON.parse(db.prepare("SELECT value FROM app_settings WHERE key='app'").get().value).image.apiKey, imageKey,
+      "A redacted restore must keep a matching local image key")
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), [])
     for (const { id } of (await api("GET", "/novels")).data.items) assert.equal((await api("DELETE", `/novels/${id}`)).status, 200)
     const empty = await exportFile({ scope: "all" })
@@ -264,7 +364,8 @@ export async function checkBackups({ call, api, dbPath, novelId, chapter, qaVolu
     assert.equal((await importFile(empty, { mode: "restore", fingerprint: emptyPreview.data.fingerprint })).status, 200)
     await restart()
     assert.deepEqual((await api("GET", "/novels")).data.items, [], "Restoring an empty library should not seed sample books")
-    console.log("[dsh-xxzztai] backup smoke ok (full and selected export, duplicate import, rewired relations and AI review, continued chat, all table data, older schema, damaged files, interrupted work, encrypted keys, recovery snapshot, atomic rollback, empty restore)")
+    assert.deepEqual(await readdir(imageDir).catch(() => []), [], "空库恢复后不该留下孤儿图文件")
+    console.log("[dsh-xxzztai] backup smoke ok (full and selected export, duplicate import, copy import rollback, rewired relations and AI review, continued chat, all table data, older schema, damaged files, interrupted work, encrypted keys, recovery snapshot, atomic rollback, empty restore)")
   } finally {
     db.close()
   }

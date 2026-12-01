@@ -1,4 +1,5 @@
 import { ApiError, handle, notFound, ok, readJson } from "@/lib/api-utils";
+import { tx } from "@/lib/db";
 import * as repo from "@/lib/repo";
 
 export const runtime = "nodejs";
@@ -34,8 +35,9 @@ export const PATCH = handle<{ id: string }>(async (request, { params }) => {
     if (origin && !/^\d{4}-\d{2}-\d{2}$/.test(origin)) throw new ApiError("起始日期格式应为 YYYY-MM-DD", 400);
     patch.origin = origin;
   }
-  const timeline = repo.saveTimeline(params.id, patch);
-
+  // 先把整批 schedule 校验完（只读），再进事务统一写入：
+  // 否则第 5 条非法时前 4 条已经落库，请求却返回 400，留下「半成功」状态。
+  const schedule: { chapterId: string; startDay: number; durationDays: number }[] = [];
   if (Array.isArray(body.schedule)) {
     for (const raw of body.schedule) {
       const entry = (raw ?? {}) as Record<string, unknown>;
@@ -49,11 +51,16 @@ export const PATCH = handle<{ id: string }>(async (request, { params }) => {
       if (startDay < -1 || startDay > 365000 || durationDays < 0 || durationDays > 36500) {
         throw new ApiError("章节排布参数不合法", 400);
       }
-      repo.setChapterSchedule(chapter.id, startDay, durationDays);
+      schedule.push({ chapterId: chapter.id, startDay, durationDays });
     }
   }
-  if (body.autoPlace === true) repo.autoPlaceChapters(params.id, timeline.unitDays);
-  if (body.clearSnapshots === true) repo.clearSnapshots(params.id);
 
-  return ok({ timeline: repo.getTimeline(params.id), facts: repo.timelineFacts(params.id) });
-});
+  return ok(
+    tx(() => {
+      const timeline = repo.saveTimeline(params.id, patch);
+      for (const item of schedule) repo.setChapterSchedule(item.chapterId, item.startDay, item.durationDays);
+      if (body.autoPlace === true) repo.autoPlaceChapters(params.id, timeline.unitDays);
+      if (body.clearSnapshots === true) repo.clearSnapshots(params.id);
+      return { timeline: repo.getTimeline(params.id), facts: repo.timelineFacts(params.id) };
+    }),
+  );});

@@ -32,6 +32,7 @@ const FEATURE_STAGE: Record<AiFeature, AiStage> = {
   diagnose: "review",
   "consistency-check": "review",
   pacing: "review",
+  "cliche-check": "review",
 
   // 记忆：把已写内容压成可复用的摘要 / 校准 / 快照
   "chapter-summary": "memory",

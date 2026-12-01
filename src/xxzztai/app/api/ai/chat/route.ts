@@ -23,6 +23,7 @@ export const POST = handle(async (req) => {
       selection: body.selection,
       presetId: body.presetId ?? null,
       mentions: body.mentions,
+      locale: body.locale,
       signal: linkedSignal(req, signal),
     }),
   );

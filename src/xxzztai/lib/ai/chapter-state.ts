@@ -1,4 +1,4 @@
-import type { StoryArchive } from "@/lib/types"
+import type { ArchiveStatus, StoryArchive } from "@/lib/types"
 import { isStateUsable } from "./state-quality"
 
 /**
@@ -7,6 +7,8 @@ import { isStateUsable } from "./state-quality"
  * 与 lib/ai/context.ts 第 4c 段同一口径：只看本章之前最近的、记到了他的那份档案；
  * 档案里没写他，就不给状态（角色卡上的 currentState 是全书终态，不能拿来顶替）。
  * 占位式（在场/被牵动）与抄自全书终态的行同样不顶用，会继续往前找最近一份真正写了状态的档案。
+ * 过期（stale）档案整份跳过：正文改过，里面的状态可能已经不成立，
+ * 拿它当「上一章结束时的样子」正是「改一章、烂全书」的入口。
  *
  * 界面回显也走这份口径，作者在角色卡上看到的才是提示词里真正会发生的事。
  */
@@ -17,7 +19,9 @@ export interface CharacterStateBeforeChapter {
   orderIndex: number
 }
 
-type ArchiveSlice = Pick<StoryArchive, "chapterId" | "orderIndex" | "chapterTitle" | "characterStates">
+type ArchiveSlice = Pick<StoryArchive, "chapterId" | "orderIndex" | "chapterTitle" | "characterStates"> & {
+  status?: ArchiveStatus
+}
 
 export function stateBeforeChapter(
   archives: ArchiveSlice[],
@@ -32,6 +36,7 @@ export function stateBeforeChapter(
   if (!probes.length) return null
   const earlier = archives
     .flatMap((archive) => {
+      if (archive.status === "stale") return []
       const order = archive.chapterId ? chapterOrderOf(archive.chapterId) : undefined
       return order !== undefined && order < currentOrder ? [{ archive, order }] : []
     })

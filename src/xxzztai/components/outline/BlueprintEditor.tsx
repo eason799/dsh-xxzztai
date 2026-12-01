@@ -31,10 +31,14 @@ import { apiPatch, notifyDataChanged, useApi, useDataChanged } from "@/lib/clien
 import {
   BLUEPRINT_TENSIONS,
   BLUEPRINT_TENSION_LABEL,
+  HOOK_KINDS,
+  HOOK_KIND_LABEL,
   type BlueprintTension,
   type Chapter,
   type ChapterBlueprint,
+  type ChapterHook,
   type Foreshadow,
+  type HookKind,
   type ScenePlan,
 } from "@/lib/types";
 import { formatWords, uid } from "@/lib/ui/cn";
@@ -62,7 +66,7 @@ interface BlueprintDraft {
   twist: BlueprintTension;
   targetWords: number;
   plotPoints: string[];
-  hooks: string[];
+  hooks: ChapterHook[];
   notes: string;
   scenes: ScenePlan[];
 }
@@ -113,6 +117,125 @@ function toDraft(blueprint: ChapterBlueprint): BlueprintDraft {
 
 function emptyScene(): ScenePlan {
   return { id: uid("scene_"), title: "", summary: "", purpose: "", characters: [], location: "", emotion: "" };
+}
+
+/** 「危机：xxx」这类 AI 输出回到带类型的钩子；识别不出类型就留空，交给作者标。 */
+function parseHookLines(text: string): ChapterHook[] {
+  const byLabel = new Map<string, HookKind>(HOOK_KINDS.map((kind) => [HOOK_KIND_LABEL[kind], kind]));
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const match = /^(危机|悬念|反转|期待)\s*[：:·\-—]\s*(.+)$/.exec(line);
+      if (match) return { kind: byLabel.get(match[1]) ?? "", text: match[2].trim() };
+      return { kind: "" as const, text: line };
+    });
+}
+
+/**
+ * 章末钩子编辑器：一条钩子 = 类型 + 内容。
+ * 只存文本时，「连续三章都是悬念」谁也记不住；标了类型，体检才能在前两章都是悬念时提醒换型。
+ */
+function HooksEditor({
+  hooks,
+  onChange,
+  novelId,
+  chapterId,
+}: {
+  hooks: ChapterHook[];
+  onChange: (hooks: ChapterHook[]) => void;
+  novelId: string;
+  chapterId: string;
+}) {
+  const tr = useT();
+  const [aiOpen, setAiOpen] = React.useState(false);
+  const updateItem = (index: number, patch: Partial<ChapterHook>) =>
+    onChange(hooks.map((item, i) => (i === index ? { ...item, ...patch } : item)));
+  const removeItem = (index: number) => onChange(hooks.filter((_, i) => i !== index));
+  const moveItem = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= hooks.length) return;
+    const next = [...hooks];
+    [next[index], next[target]] = [next[target], next[index]];
+    onChange(next);
+  };
+
+  return (
+    <div className="space-y-2">
+      {hooks.length === 0 ? (
+        <p className="rounded-md border border-dashed border-line px-3 py-2.5 text-[12px] leading-relaxed text-ink-3">
+          {tr("至少准备一个结尾钩子：读者凭什么翻下一章。")}
+        </p>
+      ) : (
+        <div className="space-y-1.5">
+          {hooks.map((hook, index) => (
+            <div key={index} className="flex items-start gap-1">
+              <span className="w-4 shrink-0 pt-2 text-center text-[11px] tabular-nums text-ink-3">{index + 1}</span>
+              <Select
+                aria-label={tr("钩子类型")}
+                className="w-[92px] shrink-0"
+                value={hook.kind}
+                onChange={(event) => updateItem(index, { kind: event.target.value as HookKind | "" })}
+                options={[
+                  { value: "", label: tr(HOOK_KIND_LABEL.unspecified) },
+                  ...HOOK_KINDS.map((kind) => ({ value: kind, label: tr(HOOK_KIND_LABEL[kind]) })),
+                ]}
+              />
+              <Textarea
+                value={hook.text}
+                onChange={(event) => updateItem(index, { text: event.target.value })}
+                placeholder={tr("读者为什么会翻下一章")}
+                rows={1}
+                className="min-h-8 text-[13px]"
+              />
+              <IconButton label={tr("上移")} size="sm" disabled={index === 0} onClick={() => moveItem(index, -1)}>
+                <ArrowUp className="size-3.5" />
+              </IconButton>
+              <IconButton label={tr("下移")} size="sm" disabled={index === hooks.length - 1} onClick={() => moveItem(index, 1)}>
+                <ArrowDown className="size-3.5" />
+              </IconButton>
+              <IconButton label={tr("删除")} size="sm" onClick={() => removeItem(index)}>
+                <Trash2 className="size-3.5" />
+              </IconButton>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button
+          variant="subtle"
+          size="sm"
+          icon={<Plus className="size-3.5" />}
+          onClick={() => onChange([...hooks, { kind: "", text: "" }])}
+        >
+          {tr("添加一条")}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-accent hover:bg-accent-soft"
+          icon={<Sparkles className="size-3.5" />}
+          onClick={() => setAiOpen(true)}
+        >
+          {tr("AI 补充")}
+        </Button>
+        <AiAssistSheet
+          open={aiOpen}
+          onClose={() => setAiOpen(false)}
+          title={tr("AI 补充 · {field}", { field: "本章结尾钩子" })}
+          feature="outline-chapter"
+          novelId={novelId}
+          chapterId={chapterId}
+          instruction="请为本章结尾钩子补充 2–3 条，每行一条，格式：类型 - 内容；类型只能是 危机 / 悬念 / 反转 / 期待。内容用短句，不要编号，也不要解释。"
+          targets={[{ value: "append", label: "本章结尾钩子" }]}
+          onAdopt={(text) => onChange([...hooks, ...parseHookLines(text)])}
+          adoptHint={tr("已追加到列表，记得点击保存。")}
+        />
+      </div>
+    </div>
+  );
 }
 
 export function BlueprintEditor({
@@ -233,7 +356,7 @@ export function BlueprintEditor({
     else if (target === "conflict") update("conflict", text);
     else if (target === "emotionalArc") update("emotionalArc", text);
     else if (target === "plotPoints") update("plotPoints", [...(draft?.plotPoints ?? []), ...splitAiLines(text)]);
-    else if (target === "hooks") update("hooks", [...(draft?.hooks ?? []), ...splitAiLines(text)]);
+    else if (target === "hooks") update("hooks", [...(draft?.hooks ?? []), ...splitAiLines(text).map((item) => ({ kind: "" as const, text: item }))]);
   };
 
   const relatedForeshadows = foreshadows.filter(
@@ -488,13 +611,15 @@ export function BlueprintEditor({
           </div>
 
           <div>
-            <div className="mb-1.5 text-[13px] font-medium text-ink-2">{tr("结尾钩子")}</div>
-            <StringListEditor
-              items={draft.hooks}
-              onChange={(items) => update("hooks", items)}
-              placeholder={tr("读者为什么会翻下一章")}
-              emptyHint={tr("至少准备一个结尾钩子。")}
-              ai={{ feature: "outline-chapter", novelId, chapterId: chapter.id, field: "本章结尾钩子" }}
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="text-[13px] font-medium text-ink-2">{tr("结尾钩子")}</span>
+              <span className="text-[11px] text-ink-3">{tr("标了类型，体检才能发现「连续同型」")}</span>
+            </div>
+            <HooksEditor
+              hooks={draft.hooks}
+              onChange={(hooks) => update("hooks", hooks)}
+              novelId={novelId}
+              chapterId={chapter.id}
             />
           </div>
 

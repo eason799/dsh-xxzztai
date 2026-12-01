@@ -52,6 +52,11 @@ export async function* runAgent(request: AgentRequest, signal?: AbortSignal): As
     if (priorRun.sessionId && priorRun.sessionId !== request.sessionId) throw new ApiError("任务不属于该会话", 400)
     if (priorRun.status === "running") throw new ApiError("任务仍在运行", 409)
   }
+  // 「继续」是从上一轮接着写：作者没重新选章节时，沿用它当时写的章，别又让模型从头找。
+  if (!request.chapterId && priorRun?.chapterId) {
+    request = { ...request, chapterId: priorRun.chapterId }
+    run.chapterId = priorRun.chapterId
+  }
 
   run.requestContext = {
     chapterId: run.chapterId, agentId: request.agentId ?? "supervisor", context: config,
@@ -91,6 +96,8 @@ export async function* runAgent(request: AgentRequest, signal?: AbortSignal): As
       const context = {
         previousCandidates: priorRun?.changes.filter(change => change.state === "pending")
           .map(({ id, kind, targetId, title }) => ({ id, kind, targetId, title })),
+        // 上一轮读过的资料清单带进上下文：继续写时按 id 补读，不必从头再检索一遍。
+        previousReferences: priorRun?.references.slice(0, 24).map(({ kind, id, title }) => ({ kind, id, title })),
         customInstruction: config.customInstruction || undefined,
         current: { request: request.message, chapterId: run.chapterId, novelId: novel.id, selection,
           mentions: request.mentions, snapshot: request.snapshot, writingPreset: request.writingPreset },

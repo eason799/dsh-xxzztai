@@ -5,6 +5,15 @@ const root = process.cwd();
 const dictDir = path.join(root, "src/xxzztai/lib/i18n/en");
 const keys = new Map(); // key -> file
 const duplicates = [];
+/**
+ * 跨文件重复：同一个中文键出现在两个领域词典里。
+ *
+ * 以前只查「同一文件内」重复，跨文件的那一类完全看不见——187 组一直藏着。
+ * 合并后值相同，运行时不会出错，但违反 §5.4「不要跨域重复」：
+ * 改一处忘了另一处，就会出现同键两个译法（那条 DRIFT 检查只在真不同值时报警）。
+ * 归属：通用词放 common，领域词放对应的领域文件，只留一处。
+ */
+const crossDuplicates = [];
 for (const f of fs.readdirSync(dictDir)) {
   if (!f.endsWith(".ts")) continue;
   const src = fs.readFileSync(path.join(dictDir, f), "utf8");
@@ -16,6 +25,7 @@ for (const f of fs.readdirSync(dictDir)) {
     if (local.has(key)) duplicates.push(`${f}: ${key}`);
     local.add(key);
     if (!keys.has(key)) keys.set(key, f);
+    else if (keys.get(key) !== f) crossDuplicates.push(`${JSON.stringify(key)}: ${keys.get(key)} + ${f}`);
   }
 }
 
@@ -379,10 +389,57 @@ if (runtimeProblems.length) {
   console.error(`runtime keys not covered: ${runtimeProblems.length}`);
   for (const item of runtimeProblems) console.error("RUNTIME " + item);
 }
+/* ------------------------------------------------------------------ *
+ * 数据驱动的 label：常量表里放中文，渲染时却忘了 tr()
+ *
+ * `const OPTIONS = [{ value, label: SOME_LABEL.x }]` 这种写法，字符串扫描
+ * 看到的只是 `SOME_LABEL.x`，JSX 扫描也看不到——于是漏掉 tr() 就没人管。
+ * 这条规则盯的是「渲染点」：`options={X}` / `label={x.label}` 这类把数据
+ * 直接塞进控件的写法，只要同一行没有 tr(，就报出来。
+ * 真需要原样渲染的（数字标签、作者内容）列在 ALLOWLIST 里。
+ * ------------------------------------------------------------------ */
+const RAW_LABEL_ALLOWLIST = new Set([
+  // 权重下拉：label 就是数字本身，不需要翻译。
+  "src/xxzztai/components/cards/CharacterEditor.tsx:286",
+  "src/xxzztai/components/cards/CharacterEditor.tsx:369",
+]);
+const rawLabelProblems = [];
+/**
+ * 只盯「数据原样进控件」的两种写法：
+ * - `options={IDENT}`：Select / Segmented 按 item.label 渲染
+ * - `label={x.label}`：裸字段（没有 tr() 包着）
+ *
+ * 判据是「这个标识符里的 label 有没有被翻译过」——但静态扫描看不到定义处，
+ * 所以只报那些从常量表直接拿标签的已知形状（*_OPTIONS），
+ * 其它（chapterOptions / themeOptions / 运行时拼出来的 options）不报。
+ * 这正是漏掉 tr() 的那一类：`options={AXIOM_KIND_OPTIONS}`。
+ */
+const CONST_OPTIONS_RE = /\boptions=\{([A-Z][A-Z0-9_]*_OPTIONS)\}/;
+const LABEL_PROP_RE = /(?<![\w-])label=\{([a-z][\w$]*\.[\w$]*(?:\.label|Label))\}/;
+for (const relative of clientFiles) {
+  const file = path.join(root, relative);
+  const lines = stripBlockComments(fs.readFileSync(file, "utf8")).split("\n");
+  lines.forEach((line, index) => {
+    const location = `${relative.replaceAll("\\", "/")}:${index + 1}`;
+    if (RAW_LABEL_ALLOWLIST.has(location)) return;
+    if (!CONST_OPTIONS_RE.test(line) && !LABEL_PROP_RE.test(line)) return;
+    // 同一行已经在翻译就没问题（tr(...) / t(...)）。
+    if (/\btr\(|\bt\(/.test(line)) return;
+    rawLabelProblems.push(location);
+  });
+}
+if (rawLabelProblems.length) {
+  console.error(`labels rendered without tr(): ${rawLabelProblems.length}`);
+  for (const item of rawLabelProblems) console.error("RAW-LABEL " + item);
+}
+if (crossDuplicates.length) {
+  console.error(`same key defined in more than one dictionary file: ${crossDuplicates.length}`);
+  for (const item of crossDuplicates) console.error("CROSS-DUP " + item);
+}
 if (duplicates.length) {
   console.error(`duplicate dictionary keys: ${duplicates.length}`);
   for (const d of duplicates) console.error("DUPLICATE " + d);
 }
-if (missing.length || duplicates.length || serverMissing.size || translateProblems.length || clientMissing.size || jsxMissing.size || valueCjk.length || perFileCjk.length || collisions.length || runtimeProblems.length) process.exit(1);
+if (missing.length || duplicates.length || crossDuplicates.length || serverMissing.size || translateProblems.length || clientMissing.size || jsxMissing.size || valueCjk.length || perFileCjk.length || collisions.length || runtimeProblems.length || rawLabelProblems.length) process.exit(1);
 
 

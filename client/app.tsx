@@ -10,6 +10,7 @@ import { resetFloatWindowSize } from "@/components/editor/FloatWindow"
 import { EditorWorkbench } from "@/components/editor/EditorWorkbench"
 import LibraryPage from "@/app/library/page"
 import SettingsPage from "@/app/settings/page"
+import StatsPage from "@/app/stats/page"
 import NovelPage from "@/app/novel/[novelId]/page"
 import { navigate, useParams, usePathname, useSearchParams } from "./shims/navigation"
 
@@ -34,6 +35,7 @@ function DeskPages() {
 
   if (pathname === "/" || pathname === "/library") return <LibraryPage />
   if (pathname === "/settings") return <SettingsPage />
+  if (pathname === "/stats") return <StatsPage />
   if (/^\/editor\/[^/]+/.test(pathname)) return <EditorRoute />
   if (/^\/novel\/[^/]+/.test(pathname)) return <NovelPage />
   return <LibraryPage />

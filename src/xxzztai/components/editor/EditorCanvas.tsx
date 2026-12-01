@@ -8,7 +8,7 @@ import CharacterCount from "@tiptap/extension-character-count";
 import Highlight from "@tiptap/extension-highlight";
 import { MessagesSquare, Minimize2 } from "lucide-react";
 import { IconButton, Sheet, Skeleton, Tooltip } from "@/components/ui/kit";
-import { cn, countWords, formatDateTime, formatWords } from "@/lib/ui/cn";
+import { cn, countChars, formatDateTime, formatWords } from "@/lib/ui/cn";
 import { useT } from "@/lib/i18n";
 import { useLocalStorageState } from "@/lib/ui/hooks";
 import type { ChapterStatus } from "@/lib/types";
@@ -40,6 +40,10 @@ interface EditorCanvasProps {
   initialContent: string;
   title: string;
   status: ChapterStatus;
+  /** 发布台账：已上架日期（YYYY-MM-DD）；空串 = 还没发布 */
+  publishedAt?: string;
+  /** 切换发布标记（今天 / 撤销） */
+  onTogglePublish?: () => void;
   wordCount: number;
   /** 本章章纲的目标字数（0 = 没填，不显示进度） */
   targetWords?: number;
@@ -141,6 +145,8 @@ export function EditorCanvas(props: EditorCanvasProps) {
     initialContent,
     title,
     status,
+    publishedAt,
+    onTogglePublish,
     wordCount,
     targetWords,
     saveState,
@@ -172,6 +178,9 @@ export function EditorCanvas(props: EditorCanvasProps) {
   } = props;
 
   const tr = useT();
+  // 字数口径这次从「只数汉字」改成「含标点」，数字会凭空涨一截，
+  // 作者第一反应会是算错了，所以三处展示都挂同一句口径说明。
+  const wordHint = tr("含标点，与平台后台同口径");
 
   const pendingReview = Boolean(review?.run.changes.some(c => c.id === review.changeId && c.state === "pending"));
 
@@ -243,7 +252,7 @@ export function EditorCanvas(props: EditorCanvasProps) {
     },
     onUpdate: ({ editor: instance }) => {
       const html = instance.getHTML();
-      handlersRef.current.onContentChange(html, countWords(html));
+      handlersRef.current.onContentChange(html, countChars(html));
     },
     onTransaction: ({ editor: instance, transaction }) => {
       if (!isHistoryTransaction(transaction)) return;
@@ -455,14 +464,14 @@ export function EditorCanvas(props: EditorCanvasProps) {
 
           {immersive ? (
             <div className="mb-8 mt-3 flex items-center justify-center gap-3 text-[11.5px] text-ink-4">
-              <span className="tabular-nums">{tr("{words} 字", { words: formatWords(wordCount) })}</span>
+              <span className="tabular-nums" title={wordHint}>{tr("{words} 字", { words: formatWords(wordCount) })}</span>
               <span className="size-1 rounded-full bg-line" aria-hidden />
               <SaveIndicator state={saveState} lastSavedAt={lastSavedAt} showIdle={false} />
             </div>
           ) : (
             <div className="mb-7 mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line/70 pb-3">
-              <StatusMenu status={status} onChange={onStatusChange} />
-              <span className="text-[11.5px] tabular-nums text-ink-4">{tr("{words} 字", { words: formatWords(wordCount) })}</span>
+              <StatusMenu status={status} onChange={onStatusChange} publishedAt={publishedAt} onTogglePublish={onTogglePublish} />
+              <span className="text-[11.5px] tabular-nums text-ink-4" title={wordHint}>{tr("{words} 字", { words: formatWords(wordCount) })}</span>
               {updatedAt ? (
                 <span className="text-[11.5px] text-ink-4">{tr("更新于 {date}", { date: formatDateTime(updatedAt) })}</span>
               ) : null}
@@ -494,7 +503,7 @@ export function EditorCanvas(props: EditorCanvasProps) {
       {immersive ? (
         <div className="pointer-events-none absolute bottom-4 right-4 flex items-center gap-2">
           <span className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-line bg-surface/85 px-3 py-1.5 text-[11px] text-ink-3 shadow-xs backdrop-blur">
-            <span className="tabular-nums">{tr("{words} 字", { words: formatWords(wordCount) })}</span>
+            <span className="tabular-nums" title={wordHint}>{tr("{words} 字", { words: formatWords(wordCount) })}</span>
             <span className="size-1 rounded-full bg-line" aria-hidden />
             <SaveIndicator state={saveState} lastSavedAt={lastSavedAt} showIdle={false} />
             <span className="size-1 rounded-full bg-line" aria-hidden />

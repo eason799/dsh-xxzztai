@@ -1,8 +1,11 @@
 import { runArchiveExtract } from "./engine";
+import { ApiError } from "@/lib/api-utils";
+import { ProviderError } from "./provider";
 import {
   claimNextPendingArchiveJob,
   enqueueArchiveJob,
   finishArchiveJob,
+  getArchiveJobByChapter,
   hasPendingArchiveJobs,
   retryArchiveJob,
   type ArchiveJob,
@@ -33,6 +36,49 @@ export function enqueueChapterArchiveJob(novelId: string, chapterId: string): Ar
   const job = enqueueArchiveJob({ novelId, chapterId });
   requestArchiveDrain();
   return job;
+}
+
+/**
+ * 已定稿章节改正文后自动重抽档案。
+ *
+ * 定稿只发生一次；之后作者续改、或应用 AI 修订，档案只会被标成「已过期」。
+ * 过去这里没有第二次入队，过期档案只能靠作者自己去档案页点「重新提取」，
+ * 「写完这一章档案就自动更新」的承诺在改稿这一步断了。
+ *
+ * 自动保存会连续触发，所以这里先攒一段时间：同一章在 delayMs 内再改就重置计时，
+ * 等作者停手再抽一次，避免按一次键盘就花一次模型调用。
+ * 已有 pending / running 的不再排；刚失败的也压一会儿，防止反复失败时无限重试。
+ */
+const settleTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+export function scheduleArchiveRefresh(novelId: string, chapterId: string, delayMs = 5000): void {
+  const pending = settleTimers.get(chapterId);
+  if (pending) clearTimeout(pending);
+  const job = getArchiveJobByChapter(chapterId);
+  if (job && (job.status === "pending" || job.status === "running")) return;
+  if (job?.status === "failed" && Date.now() - Date.parse(job.updatedAt) < 60_000) return;
+  const timer = setTimeout(() => {
+    settleTimers.delete(chapterId);
+    try {
+      // 5 秒里作者可能已经删了这一章或整本书：章不在了就别再入队（否则外键失败刷一屏日志）。
+      if (!getChapter(chapterId)) return;
+      enqueueChapterArchiveJob(novelId, chapterId);
+    } catch (error) {
+      console.error("[xxzztai] archive refresh failed:", error);
+    }
+  }, delayMs);
+  timer.unref?.();
+  settleTimers.set(chapterId, timer);
+}
+
+/**
+ * 整库恢复前用：队列正在跑或还有待抽取任务时不能清库。
+ *
+ * 档案抽取走的是后台引擎、不经过 sseResponse，所以 activeStreams 看不到它；
+ * 恢复会 DELETE 全部表，边跑边恢复会把旧作品的档案写进新库（跨书脏数据）。
+ */
+export function archiveQueueBusy(): boolean {
+  return draining || hasPendingArchiveJobs();
 }
 
 /** 作者在「档案」页手动重试失败条目。 */
@@ -82,11 +128,16 @@ async function runJob(job: ArchiveJob): Promise<void> {
       if (event.type === "action" && event.action.type === "save-archive") saveAction = true;
     }
   } catch (error) {
+    // 失败原因会存进 archive_jobs 并显示在「档案」页，不能是内部异常原文
+    // （SQLite 报错、带绝对路径的 ENOENT、英文断言）。业务错误照发。
     failure = controller.signal.aborted
       ? "抽取超时（超过 2 分钟），可重试"
-      : error instanceof Error
+      : error instanceof ApiError || error instanceof ProviderError
         ? error.message
-        : String(error);
+        : "抽取失败，请重试";
+    if (!(error instanceof ApiError || error instanceof ProviderError)) {
+      console.error("[xxzztai] archive job failed:", error);
+    }
   } finally {
     clearTimeout(timer);
   }

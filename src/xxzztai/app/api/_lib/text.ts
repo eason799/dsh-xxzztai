@@ -2,10 +2,10 @@
  * 导入相关的文本工具：按章节标题拆分、纯文本 ⇄ Tiptap HTML。
  */
 import { ApiError } from "@/lib/api-utils";
-import { countWords, stripHtml } from "@/lib/ui/cn";
+import { countChars, stripHtml } from "@/lib/ui/cn";
 import type { ImportChapterDraft } from "@/lib/types";
 
-export { countWords, stripHtml };
+export { countChars, stripHtml };
 
 /** 单次导入最多拆分的章节数 */
 export const MAX_IMPORT_CHAPTERS = 2000;
@@ -39,12 +39,17 @@ export function textToHtml(text: string): string {
     .join("");
 }
 
+/** 正文里只允许本地插图接口的 src；外部地址会在作者打开章节时静默外联（与 illustration-node 同一口径）。 */
+const LOCAL_IMAGE_SRC = /^\/(?:xxzztai\/)?api\/illustrations\/[^"'\s/?#]+\/image(?:\?[^"'\s#]*)?$/i;
+
 /** 章节正文入库前统一转 HTML：已是 HTML 则清掉危险标签/内联事件 */
 export function toContentHtml(content: string): string {
   if (!looksLikeHtml(content)) return textToHtml(content);
   return content
     .replace(/<\s*(script|style|iframe|object|embed)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
-    .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+    .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)')/gi, (match: string, double: string, single: string) =>
+      LOCAL_IMAGE_SRC.test(double ?? single) ? match : "");
 }
 
 function cleanTitle(line: string): string {

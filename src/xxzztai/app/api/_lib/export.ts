@@ -28,7 +28,8 @@ export interface ExportResult {
   contentType: string;
 }
 
-const SCOPE_LABEL: Record<ExportScope, string> = { book: "全书", volume: "分卷", chapter: "单章" };
+/** 导出范围的中文标签，落在文件名里（作者内容之外唯一会被写进文件名的东西） */
+export const SCOPE_LABEL: Record<ExportScope, string> = { book: "全书", volume: "分卷", chapter: "单章" };
 
 const markdownConverter = new TurndownService({
   headingStyle: "atx",

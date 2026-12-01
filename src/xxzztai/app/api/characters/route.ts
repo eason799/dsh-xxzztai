@@ -3,6 +3,7 @@ import * as repo from "@/lib/repo";
 import type { Character } from "@/lib/types";
 import {
   CHARACTER_ROLES,
+  CHARACTER_STATUSES,
   invalidCognition,
   invalidDebts,
   invalidMemories,
@@ -28,6 +29,7 @@ const CHARACTER_FIELDS: FieldSpec = {
   identity: "str",
   appearance: "str",
   personality: "str",
+  redLines: "str[]",
   goals: "str",
   secrets: "str",
   arc: "str",
@@ -35,6 +37,8 @@ const CHARACTER_FIELDS: FieldSpec = {
   speechProfile: "json",
   relations: "json",
   currentState: "str",
+  status: "str",
+  location: "str",
   selfNarrative: "str",
   fear: "str",
   obsession: "str",
@@ -73,6 +77,8 @@ export const POST = handle(async (request) => {
   const input = pickFields<Character>(body, CHARACTER_FIELDS);
   const role = pickEnum(body, "role", CHARACTER_ROLES, "角色定位");
   if (role) input.role = role;
+  const status = pickEnum(body, "status", CHARACTER_STATUSES, "角色状态");
+  if (status) input.status = status;
   if (input.relations !== undefined && invalidRelations(input.relations)) return bad("relations 格式不正确");
   if (input.speechProfile !== undefined && invalidSpeechProfile(input.speechProfile)) {
     return bad("语言基因格式不正确：口头禅与禁说词必须是字符串数组");

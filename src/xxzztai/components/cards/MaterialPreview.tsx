@@ -23,7 +23,7 @@ export function MaterialPreview({kind,fields,showTitle=true}:{kind:"character"|"
   const tags=(Array.isArray(fields.tags)?fields.tags.filter((t):t is string=>typeof t==="string"):[]).slice(0,3);
   const facts=kind==="character"?[["性格",text("personality")],["目标",text("goals")],["近况",text("currentState")],["口吻",text("speechStyle")]].filter(([,value])=>value).slice(0,2):[];
   return <span className="flex min-w-0 items-start gap-3" data-testid="material-preview">
-    <span className={`mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl border ${kind==="character"?"border-[#9a83a0]/15 bg-[#9a83a0]/10 text-[#88718f] dark:text-[#baa7c1]":kind==="location"?"border-accent/20 bg-accent/10 text-accent":kind==="world"?"border-jade/15 bg-jade/10 text-jade":kind==="axiom"?"border-emerald-400/20 bg-emerald-400/10 text-emerald-700 dark:text-emerald-300":"border-gold/20 bg-gold/10 text-gold"}`}><Icon className="size-4" strokeWidth={1.5}/></span>
+    <span className={`mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl border ${kind==="character"?"border-plum/15 bg-plum/10 text-plum":kind==="location"?"border-accent/20 bg-accent/10 text-accent":kind==="world"?"border-jade/15 bg-jade/10 text-jade":kind==="axiom"?"border-emerald-400/20 bg-emerald-400/10 text-emerald-700 dark:text-emerald-300":"border-gold/20 bg-gold/10 text-gold"}`}><Icon className="size-4" strokeWidth={1.5}/></span>
     <span className="block min-w-0 flex-1">
       {showTitle?<span className="mb-1 block truncate font-serif text-[14px] font-semibold leading-6 text-ink">{title}</span>:null}
       {description?<span className="line-clamp-2 text-[12px] leading-[1.8] text-ink-2">{description}</span>:<span className="text-[11px] text-ink-4">{tr("尚未填写资料")}</span>}

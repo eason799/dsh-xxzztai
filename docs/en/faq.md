@@ -73,8 +73,8 @@ Import splits on lines like "Chapter 12", "Chapter Twelve", "Chapter IV", "Volum
 **Backup / moving machines.**
 Quit Harness, then copy the whole database directory. On the new machine keep the same path, or point `XXZZTAI_DB_PATH` at the copied file.
 
-**Why are illustrations missing from a full backup?**
-Image files are not in the database — they live in the `illustrations/` folder next to it, and the JSON backup only writes text, notes and settings. To take them along, click **Export with illustrations (ZIP)** in the backup dialog, or copy `illustrations/` while the app is stopped. Restoring a JSON backup does not bring images back.
+**Do full backups include illustrations?**
+Yes. The image bytes are packed into the JSON backup (illustrations are capped at 24MB in total and the whole backup file at 31MB; larger libraries are asked to export in batches) and written back into the `illustrations/` folder next to the database on a full restore, which also prunes images nothing references. Backups made by older versions carry no image payload; re-export with the current version — or copy `illustrations/` while the app is stopped.
 
 **Is anything uploaded?**
 No. Context is sent only when you send an AI request, to the DeepSeek service you selected; the plugin collects no telemetry.

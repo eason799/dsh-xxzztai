@@ -19,6 +19,8 @@ interface CodexBody {
   draft?: CodexItem[];
   /** 当前章节正文节选；字符串，服务端再兜底截断到 CODEX_CONTEXT_LIMIT。 */
   contextText?: unknown;
+  /** 界面语言：系统提示词的语言指令据此选择中/英文 */
+  locale?: unknown;
 }
 
 /** 资料助手：根据作者粘贴的文字或对话，提案要新建/修改的角色、世界观与伏笔卡。 */
@@ -61,6 +63,7 @@ export const POST = handle(async (req) => {
       history,
       draft,
       contextText: contextText || undefined,
+      locale: body.locale === "en" ? "en" : "zh",
       signal: linkedSignal(req, signal),
     }),
   );

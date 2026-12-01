@@ -44,7 +44,8 @@ export function DiffBlockView({
   const tr = useT();
   const typeLabel = tr(BLOCK_TYPE_LABEL[item.type] ?? item.type);
   const previewText = item.afterText ?? item.beforeText ?? "";
-  const charCount = previewText.replace(/\s+/g, "").length;
+  // 这是纯文本片段（不是 HTML），口径与 countChars 一致：去空白后按码点计，标点算 1。
+  const charCount = Array.from(previewText.replace(/\s+/g, "")).length;
 
   return (
     <div

@@ -8,9 +8,11 @@ import { Button, ConfirmDialog, EmptyState, useToast } from "@/components/ui/kit
 import { apiDelete, apiGet, apiPost, notifyDataChanged, useApi, useDataChanged } from "@/lib/client/api";
 import { formatWords } from "@/lib/ui/cn";
 import { t, useT } from "@/lib/i18n";
-import type { Novel } from "@/lib/types";
+import type { Novel, WritingStats } from "@/lib/types";
 import { LibraryToolbar } from "@/components/library/LibraryToolbar";
 import { NovelGrid, NovelGridSkeleton } from "@/components/library/NovelGrid";
+import { WritingPulse } from "@/components/library/WritingPulse";
+import { WritingHistoryDialog } from "@/components/library/WritingHistoryDialog";
 import { CreateNovelDialog } from "@/components/library/CreateNovelDialog";
 import { EditNovelDialog } from "@/components/library/EditNovelDialog";
 import { filterAndSortNovels } from "@/components/library/utils";
@@ -40,6 +42,7 @@ export default function LibraryPage() {
   const { toast } = useToast();
   const tr = useT();
   const { data, error, loading, refresh } = useApi<NovelListResponse>("/api/novels");
+  const writingApi = useApi<WritingStats>("/api/stats/writing");
 
   const [search, setSearch] = React.useState("");
   const [genre, setGenre] = React.useState<string>(GENRE_ALL);
@@ -50,6 +53,7 @@ export default function LibraryPage() {
   const [deleting, setDeleting] = React.useState<NovelListItem | null>(null);
   const [deleteLoading, setDeleteLoading] = React.useState(false);
   const [demoLoading, setDemoLoading] = React.useState(false);
+  const [statsOpen, setStatsOpen] = React.useState(false);
 
   const novels = React.useMemo<NovelListItem[]>(() => {
     const items = data?.items ?? [];
@@ -103,6 +107,7 @@ export default function LibraryPage() {
     void refresh();
   }, [refresh]);
   useDataChanged(refreshList, ["novels", "chapters"]);
+  useDataChanged(() => void writingApi.refresh(), ["chapters"]);
 
   const visible = React.useMemo(
     () => filterAndSortNovels(novels, { search, genre, sort }),
@@ -207,6 +212,18 @@ export default function LibraryPage() {
             count={visible.length}
           />
         </div>
+
+        <WritingPulse stats={writingApi.data ?? null} onShowStats={() => setStatsOpen(true)} />
+
+        <WritingHistoryDialog
+          open={statsOpen}
+          onClose={() => setStatsOpen(false)}
+          novels={novels}
+          onOpenFull={() => {
+            setStatsOpen(false);
+            router.push("/stats");
+          }}
+        />
 
         <div className="mt-4">
           {loading && !data ? (

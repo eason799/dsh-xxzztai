@@ -11,6 +11,7 @@ import {
   AXIOM_PRECISION_LABEL,
   CHAPTER_STATUS_LABEL,
   CHARACTER_ROLE_LABEL,
+  CHARACTER_STATUS_LABEL,
   CUSTOM_AGENT,
   EMERGENCE_EVENT_SOURCE_LABEL,
   EMERGENCE_RUN_STATUS_LABEL,
@@ -30,6 +31,7 @@ import type {
   AxiomPrecision,
   ChapterStatus,
   CharacterRole,
+  CharacterStatus,
   EmergenceEventSource,
   EmergenceRunStatus,
   ForeshadowPriority,
@@ -126,7 +128,9 @@ export function pickFields<T extends object = Record<string, unknown>>(body: Jso
         picked[key] = asStringArray(value, key);
         break;
       case "str|null":
-        picked[key] = value === null ? null : asString(value, key);
+        // 空串对可空引用字段（chapterId / parentId / runId …）与 null 等价。
+        // 原样放行会让归属校验的 `if (!id) return true` 误判通过，随后写入 '' 撞外键变成 500。
+        picked[key] = value === null || value === "" ? null : asString(value, key);
         break;
       case "num|null":
         picked[key] = value === null ? null : asNumber(value, key);
@@ -197,6 +201,7 @@ export function requireQueryParam(request: Request, key: string, label = key): s
 export const NOVEL_STATUSES = Object.keys(NOVEL_STATUS_LABEL) as NovelStatus[];
 export const CHAPTER_STATUSES = Object.keys(CHAPTER_STATUS_LABEL) as ChapterStatus[];
 export const CHARACTER_ROLES = Object.keys(CHARACTER_ROLE_LABEL) as CharacterRole[];
+export const CHARACTER_STATUSES = Object.keys(CHARACTER_STATUS_LABEL) as CharacterStatus[];
 export const WORLD_CATEGORIES = Object.keys(WORLD_CATEGORY_LABEL) as WorldCategory[];
 export const WORLD_IMPORTANCES = Object.keys(WORLD_IMPORTANCE_LABEL) as WorldImportance[];
 export const FORESHADOW_STATUSES = Object.keys(FORESHADOW_STATUS_LABEL) as ForeshadowStatus[];

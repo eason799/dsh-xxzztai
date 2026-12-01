@@ -111,6 +111,65 @@ function trimUrl(url: string): string {
   return url.trim().replace(/\/+$/, "");
 }
 
+/** URL 里取主机名：IPv6 的方括号去掉，比较时统一小写。 */
+function hostOf(url: URL): string {
+  return url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+}
+
+function ipv4Parts(host: string): number[] | null {
+  if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) return null;
+  const parts = host.split(".").map(Number);
+  return parts.every((part) => part >= 0 && part <= 255) ? parts : null;
+}
+
+/** 本机与内网：自建 Ollama 常常就挂在局域网里，http 放行；其余地址要求 https。 */
+function privateHost(host: string): boolean {
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (host === "::1" || /^(?:f[cd])[0-9a-f]{2}:/i.test(host)) return true; // IPv6 回环 / ULA
+  const parts = ipv4Parts(host);
+  if (!parts) return false;
+  const [a, b] = parts;
+  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+/** 链路本地地址（含云厂商的 169.254.169.254 元数据端点）：既不是模型服务，也不能被配置进来。 */
+function linkLocalHost(host: string): boolean {
+  const parts = ipv4Parts(host);
+  if (parts) return parts[0] === 169 && parts[1] === 254;
+  return host === "::" || /^fe[89ab][0-9a-f]{0,2}:/i.test(host);
+}
+
+/**
+ * Provider 的 baseUrl 会被服务端直接 fetch（并带上 Authorization），
+ * 所以它必须是 http(s) 地址：否则 file:// 之类会被当成合法配置存下来，
+ * 备份导入还可能把它带进来。
+ *
+ * 例外：`harness:<route>` 是宿主通道的内部标记（见 lib/seed.ts），不走 HTTP，
+ * 空串表示用内置默认地址，两者都放行。
+ * 返回中文原因串（null 表示合法），由调用方决定怎么抛。
+ */
+export function baseUrlError(value: unknown, kind?: ProviderConfig["kind"]): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") return "Base URL 必须是字符串";
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (kind === "harness" && trimmed.startsWith("harness:")) return null;
+  if (!/^https?:\/\/\S+$/i.test(trimmed)) return "Base URL 必须是 http(s) 地址";
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "Base URL 必须是 http(s) 地址";
+    const host = hostOf(url);
+    if (!host) return "Base URL 缺少主机名";
+    if (host === "0.0.0.0" || host === "::") return "Base URL 不能指向未指定地址";
+    if (linkLocalHost(host)) return "Base URL 不能指向链路本地地址";
+    // http 会把 API Key 明文发到线路上；本机 / 内网可以接受，公网必须 https。
+    if (url.protocol === "http:" && !privateHost(host)) return "Base URL 必须使用 https（只有本机或内网地址可以用 http）";
+  } catch {
+    return "Base URL 必须是合法的地址";
+  }
+  return null;
+}
+
 export function resolveBaseUrl(provider: ProviderConfig): string {
   return trimUrl(provider.baseUrl || DEFAULT_BASE[provider.kind]);
 }
@@ -268,6 +327,8 @@ async function* streamOpenAiCompatible(request: CompletionRequest): AsyncGenerat
   const response = await fetch(openAiChatUrl(provider), {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders(provider) },
+    // 模型 API 没有合法的重定向场景；跟 30x 会让 baseUrl 策略被绕过（见 baseUrlError）。
+    redirect: "error",
     body: JSON.stringify({
       model,
       messages: messages.map(({ role, content, reasoning_content, toolCalls, toolCallId }) => ({
@@ -728,7 +789,7 @@ export async function listProviderModels(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25000);
   try {
-    const response = await fetch(url, { headers, signal: controller.signal });
+    const response = await fetch(url, { headers, signal: controller.signal, redirect: "error" });
     if (!response.ok) throw await httpError(response, provider);
     const payload = safeJson(await response.text());
     const models: ModelOption[] = [];

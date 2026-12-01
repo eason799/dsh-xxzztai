@@ -14,6 +14,8 @@ export const GET=handle<{id:string}>(async(request,{params})=>{
 export const PATCH=handle<{id:string}>(async(request,{params})=>{
   const body=await readBody(request),value=getRun(params.id);
   if(typeof body.novelId!=="string"||value.novelId!==body.novelId)throw new ApiError("任务不属于该作品",404);
+  // 与其他可编辑实体一致：两个并发裁决不能 last-write-wins，后到的一方要收到 409。
+  if(body.expectedUpdatedAt!==undefined&&body.expectedUpdatedAt!==value.updatedAt)throw new ApiError("任务已有新修改，请刷新后重试",409);
   if(value.status==="running") throw new ApiError("任务仍在运行",409);
   const change=value.changes.find(c=>c.id===body.changeId);
   if(!change||change.state!=="pending") throw new ApiError("待确认改动不存在",409);

@@ -48,8 +48,9 @@ const copyTree = (from, to) => {
   }
   const result = spawnSync("robocopy", [from, to, "/E", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"], { stdio: "ignore" });
   if (result.error) throw new Error(`robocopy 无法启动：${result.error.message}`);
-  // robocopy：0 = 无变化，1 = 已拷贝，>=8 才是失败
-  if (result.status === null || result.status >= 8) throw new Error(`robocopy 失败（${result.status}）：${from}`);
+  // robocopy：0 = 无变化，1 = 已拷贝，2/3 = 目标有额外文件（暂存目录本来就是空的，属正常）；
+  // 4–7 表示有文件不匹配或没拷全，不能当成功，否则会换上一份缺文件的安装。
+  if (result.status === null || result.status > 3) throw new Error(`robocopy 失败（${result.status}）：${from}`);
 };
 const stage = path.join(profileDir, "node_modules", `.dsh-xxzztai-staging-${process.pid}`);
 const backup = `${dest}.old-${process.pid}`;

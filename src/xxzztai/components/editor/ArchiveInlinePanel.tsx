@@ -23,6 +23,7 @@ import { cn, formatWords, stripHtml } from "@/lib/ui/cn";
 import { InlineError, reindexChaptersByVolume, stripChapterNumber } from "@/components/outline/form-kit";
 import { useT } from "@/lib/i18n";
 import { ArchiveDetail } from "@/components/archives/ArchiveDetail";
+import { EditImpactBlock } from "@/components/archives/EditImpactBlock";
 import { MemoryHealthBar } from "@/components/archives/MemoryHealthBar";
 import { ArchiveJobBar } from "@/components/archives/ArchiveJobBar";
 import { extractChapterArchive } from "@/components/archives/extract";
@@ -454,7 +455,9 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
       : tr("档案");
 
   const detailBody = selectedChapter ? (
-      selectedArchive ? (
+      <>
+        <EditImpactBlock novelId={novelId} chapterId={selectedChapter.id} onReextracted={refreshArchives} />
+        {selectedArchive ? (
         <div className="px-5 py-4">
           <ArchiveDetail
             inFloat
@@ -495,7 +498,8 @@ export function ArchiveInlinePanel({ novelId }: ArchiveInlinePanelProps) {
           {extractError ? <InlineError message={extractError} onRetry={() => void extractOne()} /> : null}
           {building ? <p className="mt-2 text-[11px] text-ink-3">{tr("正在补齐缺失档案，可等结束或先中止，再单独提取本章。")}</p> : null}
         </div>
-      )
+      )}
+      </>
     ) : selectedOrphan ? (
       <div className="px-5 py-4">
         <div className="mb-3 rounded-md border border-line bg-surface-2 px-3 py-2 text-[11.5px] leading-relaxed text-ink-3">

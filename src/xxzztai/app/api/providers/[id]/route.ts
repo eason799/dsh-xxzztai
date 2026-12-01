@@ -1,4 +1,5 @@
 import { bad, handle, notFound, ok } from "@/lib/api-utils";
+import { baseUrlError } from "@/lib/ai/provider";
 import * as repo from "@/lib/repo";
 import type { ProviderConfig } from "@/lib/types";
 import { isObject, pickEnum, pickFields, readBody, type FieldSpec } from "@/app/api/_lib/http";
@@ -41,6 +42,8 @@ export const PATCH = handle<{ id: string }>(async (request, { params }) => {
   if (patch.models !== undefined && invalidModels(patch.models)) {
     return bad("models 格式不正确，应为 [{ id, label }] 数组");
   }
+  const urlError = baseUrlError(patch.baseUrl, patch.kind ?? current.kind);
+  if (urlError) return bad(urlError);
   // apiKey 传空串 / undefined / 掩码值都表示「不修改」
   if (typeof patch.apiKey === "string") {
     const value = patch.apiKey.trim();

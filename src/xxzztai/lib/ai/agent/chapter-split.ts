@@ -3,7 +3,7 @@ import { ApiError } from "@/lib/api-utils"
 import { splitBlocks } from "@/lib/diff/blocks"
 import * as repo from "@/lib/repo"
 import type { Chapter } from "@/lib/types"
-import { countWords, uid } from "@/lib/ui/cn"
+import { countChars, uid } from "@/lib/ui/cn"
 import { assertChapterTitle, chapterDependencies, chapterPositions, hasChapterConflict, readSavedChapter, reindexChapters } from "./chapter-directory"
 import { sameFields } from "./schema"
 import type { splitChapterSchema } from "./tools"
@@ -97,7 +97,7 @@ export function applyChapterSplit(run: AgentRun, change: AgentChange) {
     reindexChapters(run.novelId, previousSiblings)
   }
   const content = String(change.after.content)
-  change.saved = { ...repo.updateChapter(source.id, { content, wordCount: countWords(content) }) }
+  change.saved = { ...repo.updateChapter(source.id, { content, wordCount: countChars(content) }) }
   change.appliedId = source.id
   change.state = "applied"
   split.saved = repo.getChapter(destination.id)
@@ -122,7 +122,7 @@ export function undoChapterSplit(run: AgentRun, change: AgentChange) {
   }
   repo.setChapterPositions(run.novelId, split.orderBefore)
   const content = String(change.before!.content)
-  repo.updateChapter(source.id, { content, wordCount: countWords(content) })
+  repo.updateChapter(source.id, { content, wordCount: countChars(content) })
   repo.markArchivesStaleAfter(run.novelId, null)
   change.state = "reverted"
 }

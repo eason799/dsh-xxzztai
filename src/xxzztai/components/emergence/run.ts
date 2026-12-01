@@ -7,13 +7,15 @@
  * 这里负责消费流、返回运行结果，调用方拿到结果后刷新推演列表即可。
  */
 import { apiUrl } from "@/lib/client/api";
-import { t } from "@/lib/i18n/core";
+import { getXxzztaiLocale, t } from "@/lib/i18n/core";
 import type { AiStreamEvent, EmergenceMode, EmergenceRun } from "@/lib/types";
 
 export interface EmergenceRunResult {
   ok: boolean;
   run?: EmergenceRun;
   error?: string;
+  /** 作者主动中止：不是失败，不该弹红色错误条。 */
+  aborted?: boolean;
 }
 
 export async function runEmergence({
@@ -32,7 +34,7 @@ export async function runEmergence({
   mode?: EmergenceMode;
   agentIds?: string[];
   fromEventId?: string | null;
-  onStage?: (label: string, detail?: string) => void;
+  onStage?: (label: string, detail?: string, detailValues?: Record<string, string | number>) => void;
   signal?: AbortSignal;
 }): Promise<EmergenceRunResult> {
   let response: Response;
@@ -44,11 +46,12 @@ export async function runEmergence({
         novelId, catalyst, chapterId: chapterId ?? null, mode,
         agentIds: agentIds?.length ? agentIds : undefined,
         fromEventId: fromEventId ?? null,
+        locale: getXxzztaiLocale(),
       }),
       signal,
     });
   } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") return { ok: false, error: t("已中止") };
+    if (err instanceof DOMException && err.name === "AbortError") return { ok: false, aborted: true, error: t("已中止") };
     console.error("[xxzztai] emergence run failed:", err);
     return { ok: false, error: t("网络错误，推演失败") };
   }
@@ -91,7 +94,7 @@ export async function runEmergence({
           continue;
         }
         if (event.type === "stage") {
-          onStage?.(event.label, event.detail);
+          onStage?.(event.label, event.detail, event.detailValues);
         } else if (event.type === "action" && event.action.type === "save-emergence") {
           const actionPayload = event.action.payload as { run?: EmergenceRun } | null;
           if (actionPayload?.run) run = actionPayload.run;
@@ -101,7 +104,10 @@ export async function runEmergence({
       }
     }
   } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") return { ok: false, error: t("已中止") };
+    // 中止时若已收到 save-emergence 的 run，说明服务端已落库并计费——按成功处理并刷新，
+    // 否则面板当「已中止」不刷新，重载后会凭空多出一轮推演。
+    if (run) return { ok: true, run };
+    if (err instanceof DOMException && err.name === "AbortError") return { ok: false, aborted: true, error: t("已中止") };
     console.error("[xxzztai] emergence stream failed:", err);
     return { ok: false, error: t("读取推演结果时中断") };
   }

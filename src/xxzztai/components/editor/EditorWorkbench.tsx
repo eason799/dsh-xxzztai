@@ -207,7 +207,7 @@ export function EditorWorkbench({ novelId, initialChapterId = null }: EditorWork
     if (!panelWidth || appliedTabLink.current === linkedTab) return;
     appliedTabLink.current = linkedTab;
     const tab = linkedTab === "bible" ? "codex" : linkedTab;
-    if (tab === "toc" || tab === "outline" || tab === "codex" || tab === "archives") {
+    if (tab === "toc" || tab === "outline" || tab === "codex" || tab === "archives" || tab === "assertions") {
       setTab(tab);
       if (isDesktop) setLeftOpen(true);
       else setDrawerLeftOpen(true);
@@ -319,6 +319,29 @@ export function EditorWorkbench({ novelId, initialChapterId = null }: EditorWork
   });
 
   React.useEffect(() => saveGuard.register(flush), [saveGuard, flush]);
+
+  /**
+   * 发布台账：定稿之后单独记一次上架日期。
+   * 定稿是「我认可了」，发布是「读者能看到了」——混在一起就算不出还剩几天存稿。
+   */
+  const togglePublished = React.useCallback(() => {
+    if (!chapter) return;
+    const next = chapter.publishedAt ? "" : new Date().toLocaleDateString("sv-SE");
+    void (async () => {
+      try {
+        await flush();
+        const saved = await apiPatch<Chapter>(`/api/chapters/${encodeURIComponent(chapter.id)}`, {
+          publishedAt: next,
+          expectedUpdatedAt: chapter.updatedAt,
+        });
+        actions.patchChapterLocal(saved.id, { publishedAt: saved.publishedAt, updatedAt: saved.updatedAt });
+        void chapterApi.refresh();
+        notifyDataChanged("chapters");
+      } catch (error) {
+        onSaveError(error instanceof Error ? error.message : tr("发布状态没有保存成功"));
+      }
+    })();
+  }, [chapter, flush, actions, chapterApi, onSaveError, tr]);
 
   const saveChapter = React.useCallback(() => {
     void flush().catch((error) => {
@@ -1078,6 +1101,8 @@ export function EditorWorkbench({ novelId, initialChapterId = null }: EditorWork
                 initialContent={activeDraft.content}
                 title={title}
                 status={status}
+                publishedAt={chapter.publishedAt}
+                onTogglePublish={togglePublished}
                 wordCount={wordCount}
                 targetWords={targetWords}                saveState={saveState}
                 lastSavedAt={lastSavedAt}

@@ -97,6 +97,12 @@ function splitLines(text: string): string[] {
   return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 }
 
+/** 章号窗输入：空串 / 非法值落成 null（= 不设边界），与角色卡编辑器口径一致。 */
+function parseChapterWindow(raw: string): number | null {
+  const value = Number.parseInt(raw, 10);
+  return Number.isFinite(value) && value >= 1 ? value : null;
+}
+
 type TreeChapter = { id: string; title: string; orderIndex: number };
 type TreeResponse = {
   volumes: { id: string; title: string; chapters: TreeChapter[] }[];
@@ -176,6 +182,7 @@ function CandidateCard({
   onDecide: (decision: "adopted" | "rejected") => void;
 }) {
   const tr = useT();
+  const [confirmOpen, setConfirmOpen] = React.useState(false);
   const decided = candidate.decision !== null;
   return (
     <div className={cn(
@@ -192,6 +199,13 @@ function CandidateCard({
       </div>
       {candidate.actors?.length ? (
         <p className="mt-1 text-[11.5px] text-ink-3">{tr("涉及")}：{candidate.actors.join("、")}</p>
+      ) : null}
+      {candidate.place || candidate.storyTime ? (
+        <p className="mt-1 text-[11.5px] text-ink-3">
+          {candidate.place ? <>{tr("地点")}：{candidate.place}</> : null}
+          {candidate.place && candidate.storyTime ? " · " : null}
+          {candidate.storyTime ? <>{tr("故事时间")}：{candidate.storyTime}</> : null}
+        </p>
       ) : null}
       {candidate.trigger ? (
         <p className="mt-1.5 text-[12px] leading-5 text-ink-3">
@@ -241,7 +255,7 @@ function CandidateCard({
       ) : null}
       {!decided ? (
         <div className="mt-2.5 flex items-center gap-2">
-          <Button size="sm" disabled={busy} onClick={() => onDecide("adopted")}>
+          <Button size="sm" disabled={busy} onClick={() => setConfirmOpen(true)}>
             <Check className="size-3.5" />{tr("采纳为正典")}
           </Button>
           <Button size="sm" variant="secondary" disabled={busy} onClick={() => onDecide("rejected")}>
@@ -249,6 +263,18 @@ function CandidateCard({
           </Button>
         </div>
       ) : null}
+      {/* 采纳会写正典并回写角色卡，而回写不可回滚——这是本面板最重的破坏性操作，必须二次确认。 */}
+      <ConfirmDialog
+        open={confirmOpen}
+        title={tr("采纳为正典事件？")}
+        description={tr("这条候选会写进正典事件流，并按回写清单改角色卡（状态 / 目标 / 认知 / 记忆 / 关系债）。回写不会自动回滚。")}
+        confirmText="采纳"
+        onClose={() => setConfirmOpen(false)}
+        onConfirm={() => {
+          setConfirmOpen(false);
+          onDecide("adopted");
+        }}
+      />
     </div>
   );
 }
@@ -261,7 +287,7 @@ function ProposalsCard({ run }: { run: EmergenceRun }) {
   if (!run.proposals?.length) return null;
   return (
     <div className="rounded-md border border-dashed border-line px-2.5 py-2">
-      <button type="button" className="flex w-full items-center justify-between gap-2 text-left" onClick={() => setOpen((prev) => !prev)}>
+      <button type="button" aria-expanded={open} className="flex w-full items-center justify-between gap-2 text-left" onClick={() => setOpen((prev) => !prev)}>
         <span className="text-[12px] text-ink-2">{tr("本轮 {count} 个角色独立提议", { count: run.proposals.length })}</span>
         {open ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
       </button>
@@ -335,6 +361,7 @@ function RunCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
+          aria-expanded={expanded}
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
           onClick={() => setExpanded((prev) => !prev)}
         >
@@ -406,6 +433,8 @@ interface EventDraft {
   description: string;
   causality: string;
   worldDelta: string;
+  place: string;
+  storyTime: string;
   consequences: string;
 }
 
@@ -418,17 +447,21 @@ function draftOfEvent(event: EmergenceEvent): EventDraft {
     description: event.description,
     causality: event.causality,
     worldDelta: event.worldDelta,
+    place: event.place,
+    storyTime: event.storyTime,
     consequences: event.consequences.join("\n"),
   };
 }
 
 function EventDialog({
+  novelId,
   target,
   chapters,
   events,
   onClose,
   onSaved,
 }: {
+  novelId: string;
   target: EmergenceEvent | "new";
   chapters: TreeChapter[];
   events: EmergenceEvent[];
@@ -439,7 +472,7 @@ function EventDialog({
   const { toast } = useToast();
   const isNew = target === "new";
   const [draft, setDraft] = React.useState<EventDraft>(() => (isNew ? {
-    title: "", actors: "", chapterId: "", parentEventId: "", description: "", causality: "", worldDelta: "", consequences: "",
+    title: "", actors: "", chapterId: "", parentEventId: "", description: "", causality: "", worldDelta: "", place: "", storyTime: "", consequences: "",
   } : draftOfEvent(target)));
   const [saving, setSaving] = React.useState(false);
 
@@ -455,10 +488,12 @@ function EventDialog({
         description: draft.description.trim(),
         causality: draft.causality.trim(),
         worldDelta: draft.worldDelta.trim(),
+        place: draft.place.trim(),
+        storyTime: draft.storyTime.trim(),
         consequences: splitLines(draft.consequences),
       };
       if (isNew) {
-        await apiPost<EmergenceEvent>("/api/emergence/events", { ...body, source: "manual" });
+        await apiPost<EmergenceEvent>("/api/emergence/events", { novelId, ...body, source: "manual" });
       } else {
         await apiPatch<EmergenceEvent>(`/api/emergence/events/${target.id}`, { ...body, expectedUpdatedAt: target.updatedAt });
       }
@@ -519,6 +554,21 @@ function EventDialog({
           onChange={(event) => setDraft((prev) => ({ ...prev, actors: event.target.value }))}
           placeholder={tr("沈砚、阿绫")}
         />
+        <div className="grid grid-cols-2 gap-3">
+          <Input
+            label={tr("地点")}
+            value={draft.place}
+            onChange={(event) => setDraft((prev) => ({ ...prev, place: event.target.value }))}
+            placeholder={tr("如：雾港码头、城西客栈")}
+          />
+          <Input
+            label={tr("故事时间")}
+            hint={tr("承接事件流的时序")}
+            value={draft.storyTime}
+            onChange={(event) => setDraft((prev) => ({ ...prev, storyTime: event.target.value }))}
+            placeholder={tr("如：第三日 黄昏")}
+          />
+        </div>
         <Textarea
           label={tr("事件经过")}
           rows={3}
@@ -571,10 +621,12 @@ interface AxiomDraft {
 }
 
 function AxiomDialog({
+  novelId,
   target,
   onClose,
   onSaved,
 }: {
+  novelId: string;
   target: WorldAxiom | "new";
   onClose: () => void;
   onSaved: () => void;
@@ -598,7 +650,7 @@ function AxiomDialog({
         content: draft.content.trim(),
       };
       if (isNew) {
-        await apiPost<WorldAxiom>("/api/axioms", body);
+        await apiPost<WorldAxiom>("/api/axioms", { novelId, ...body });
       } else {
         await apiPatch<WorldAxiom>(`/api/axioms/${target.id}`, { ...body, expectedUpdatedAt: target.updatedAt });
       }
@@ -630,7 +682,7 @@ function AxiomDialog({
         <div className="grid grid-cols-2 gap-3">
           <Select
             label={tr("类别")}
-            options={AXIOM_KIND_OPTIONS}
+            options={AXIOM_KIND_OPTIONS.map((item) => ({ value: item.value, label: tr(item.label) }))}
             value={draft.kind}
             onChange={(event) => setDraft((prev) => ({ ...prev, kind: event.target.value as AxiomKind }))}
           />
@@ -672,10 +724,12 @@ interface AnchorDraft {
 
 /** 叙事重力锚点：作者对走向的软约束，不是硬结局；停用后保留但不进入推演与上下文。 */
 function AnchorDialog({
+  novelId,
   target,
   onClose,
   onSaved,
 }: {
+  novelId: string;
   target: EmergenceAnchor | "new";
   onClose: () => void;
   onSaved: () => void;
@@ -698,7 +752,7 @@ function AnchorDialog({
         active: draft.active,
       };
       if (isNew) {
-        await apiPost<EmergenceAnchor>("/api/emergence/anchors", body);
+        await apiPost<EmergenceAnchor>("/api/emergence/anchors", { novelId, ...body });
       } else {
         await apiPatch<EmergenceAnchor>(`/api/emergence/anchors/${target.id}`, { ...body, expectedUpdatedAt: target.updatedAt });
       }
@@ -773,7 +827,7 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
   const [fromEventId, setFromEventId] = React.useState<string | null>(null);
   const [mode, setMode] = React.useState<EmergenceMode>("balanced");
   const [running, setRunning] = React.useState(false);
-  const [stage, setStage] = React.useState<{ label: string; detail?: string } | null>(null);
+  const [stage, setStage] = React.useState<{ label: string; detail?: string; detailValues?: Record<string, string | number> } | null>(null);
   const [runError, setRunError] = React.useState<string | null>(null);
   const [compare, setCompare] = React.useState(false);
   const runAbortRef = React.useRef<AbortController | null>(null);
@@ -799,8 +853,16 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
   const [deletingEvent, setDeletingEvent] = React.useState<EmergenceEvent | null>(null);
   const [deletingAxiom, setDeletingAxiom] = React.useState<WorldAxiom | null>(null);
   const [deletingAnchor, setDeletingAnchor] = React.useState<EmergenceAnchor | null>(null);
+  const [deleting, setDeleting] = React.useState(false);
+  const [reordering, setReordering] = React.useState(false);
   const [injecting, setInjecting] = React.useState<string | null>(null);
-  const [injectDraft, setInjectDraft] = React.useState({ topic: "", content: "", certainty: "suspected" as CognitionCertainty });
+  const [injectDraft, setInjectDraft] = React.useState<{
+    topic: string; content: string; certainty: CognitionCertainty;
+    fromChapter: string; untilChapter: string;
+  }>({ topic: "", content: "", certainty: "suspected", fromChapter: "", untilChapter: "" });
+  const [injectingBusy, setInjectingBusy] = React.useState(false);
+  const [pendingInject, setPendingInject] = React.useState<Character | null>(null);
+  const lastInjectTargetRef = React.useRef<string | null>(null);
 
   const runs = emergenceApi.data?.runs ?? [];
   const events = emergenceApi.data?.events ?? [];
@@ -810,6 +872,10 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
   const foreshadows = toItems<Foreshadow>(foreshadowsApi.data);
   const chapters = React.useMemo(() => flattenChapters(treeApi.data), [treeApi.data]);
   const loaded = emergenceApi.data !== undefined && axiomsApi.data !== undefined && anchorsApi.data !== undefined;
+  // 首屏接口失败时必须显示错误与重试，不能让作者对着永久骨架屏或假空态发呆。
+  // 主数据（runs/events/axioms/anchors）任一失败就是加载失败；辅助数据失败则只是部分缺失。
+  const loadError = emergenceApi.error ?? axiomsApi.error ?? anchorsApi.error;
+  const auxiliaryError = treeApi.error ?? charactersApi.error ?? foreshadowsApi.error;
   const sifted = React.useMemo(
     () => siftEmergence(events, foreshadows, chapters),
     [events, foreshadows, chapters],
@@ -834,10 +900,13 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
   }, [emergenceApi, axiomsApi, anchorsApi, charactersApi, foreshadowsApi, treeApi]);
 
   const changeMode = async (next: EmergenceMode) => {
+    const previous = mode;
     setMode(next);
     try {
       await apiPatch("/api/settings", { emergenceMode: next });
     } catch (err) {
+      // 保存失败就回滚本地值，否则界面显示的和设置里实际生效的会一直不一致。
+      setMode(previous);
       toast({ title: tr("档位保存失败"), description: err instanceof Error ? err.message : String(err), tone: "error" });
     }
   };
@@ -856,8 +925,8 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
       agentIds: override?.agentIds ?? (agentPick.length ? agentPick : undefined),
       fromEventId: override?.fromEventId ?? fromEventId,
       signal: controller.signal,
-      onStage: (label, detail) => {
-        if (aliveRef.current) setStage({ label, detail });
+      onStage: (label, detail, detailValues) => {
+        if (aliveRef.current) setStage({ label, detail, detailValues });
       },
     });
     if (!aliveRef.current) return;
@@ -874,7 +943,14 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
       });
       setCatalyst("");
       setFromEventId(null);
+      // 本轮的章节绑定与上场角色是一次性的：不清掉的话下一轮会静默沿用，
+      // 作者以为在推演全书，实际只针对上一章、上一批角色。
+      setChapterId("");
+      setAgentPick([]);
       void emergenceApi.refresh();
+    } else if (result.aborted) {
+      // 作者主动中止不是失败：清掉进度，不弹红色错误条。
+      setRunError(null);
     } else {
       setRunError(result.error ?? tr("推演失败"));
     }
@@ -883,34 +959,22 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
   const decide = async (run: EmergenceRun, candidate: EmergenceCandidate, decision: "adopted" | "rejected") => {
     setDecidingId(candidate.id);
     try {
-      const nextCandidates = run.candidates.map((item) => (item.id === candidate.id ? { ...item, decision } : item));
-      await apiPatch<EmergenceRun>(`/api/emergence/${run.id}`, { candidates: nextCandidates });
       if (decision === "adopted") {
-        const event = await apiPost<EmergenceEvent>("/api/emergence/events", {
-          novelId: run.novelId,
-          runId: run.id,
-          chapterId: run.chapterId,
-          source: "adopted",
-          title: candidate.title,
-          actors: candidate.actors ?? [],
-          description: candidate.description,
-          causality: candidate.causality,
-          worldDelta: candidate.worldDelta,
-          consequences: candidate.consequences,
-          effects: candidate.effects ?? [],
+        // 「采纳」是本面板最重的写操作：标 decision + 建正典事件 + 回写角色卡
+        // 现在由服务端在一个事务里完成。此前前端串三个请求，第 2/3 步失败就留下
+        // 「候选已采纳、事件却不存在」的半截数据，且无法重试。
+        const latest = emergenceApi.data?.runs?.find((item) => item.id === run.id) ?? run;
+        const result = await apiPost<{
+          applied: { name: string }[];
+          skipped: string[];
+          digested?: number;
+        }>(`/api/emergence/${run.id}/adopt`, {
+          candidateId: candidate.id,
+          expectedUpdatedAt: latest.updatedAt,
         });
-        let applied = 0;
-        let skipped = 0;
-        let digested = 0;
-        if (candidate.effects?.length) {
-          const result = await apiPost<{ applied: unknown[]; skipped: string[]; digested?: number }>(
-            `/api/emergence/events/${event.id}/apply`,
-            {},
-          );
-          applied = result.applied.length;
-          skipped = result.skipped.length;
-          digested = result.digested ?? 0;
-        }
+        const applied = result.applied.length;
+        const skipped = result.skipped.length;
+        const digested = result.digested ?? 0;
         toast({
           title: tr("已纳入正典事件流"),
           description: applied
@@ -925,11 +989,18 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
         });
         refreshAll();
       } else {
+        // 弃用仍走整份 candidates 回写；用最新快照 + 乐观锁避免连点丢更新。
+        const latest = emergenceApi.data?.runs?.find((item) => item.id === run.id) ?? run;
+        const nextCandidates = latest.candidates.map((item) => (item.id === candidate.id ? { ...item, decision } : item));
+        await apiPatch<EmergenceRun>(`/api/emergence/${run.id}`, { candidates: nextCandidates, expectedUpdatedAt: latest.updatedAt });
         toast({ title: tr("已弃用这条候选"), tone: "default" });
         void emergenceApi.refresh();
       }
     } catch (err) {
-      toast({ title: tr("裁决失败"), description: err instanceof Error ? err.message : String(err), tone: "error" });
+      // 失败后必须刷新：库里可能已被另一标签页改动（例如并发裁决），
+      // 不刷新会让界面停在旧快照，下一次操作再撞 409。
+      void refreshAll();
+      toast({ title: tr(decision === "adopted" ? "采纳失败" : "裁决失败"), description: err instanceof Error ? err.message : String(err), tone: "error" });
     } finally {
       if (aliveRef.current) setDecidingId(null);
     }
@@ -994,17 +1065,22 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
   };
 
   const moveAxiom = async (axiom: WorldAxiom, direction: -1 | 1) => {
+    // 排序是基于渲染期的 axioms 算的：连点两次上移会用同一份陈旧顺序覆盖。
+    if (reordering) return;
     const index = axioms.findIndex((item) => item.id === axiom.id);
     const target = axioms[index + direction];
     if (index < 0 || !target) return;
     const next = [...axioms];
     next[index] = target;
     next[index + direction] = axiom;
+    setReordering(true);
     try {
       await apiPut(`/api/axioms`, { novelId, ids: next.map((item) => item.id) });
       void axiomsApi.refresh();
     } catch (err) {
       toast({ title: tr("排序失败"), description: err instanceof Error ? err.message : String(err), tone: "error" });
+    } finally {
+      setReordering(false);
     }
   };
 
@@ -1042,7 +1118,24 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
   const injectCognition = async (character: Character) => {
     const topic = injectDraft.topic.trim();
     const content = injectDraft.content.trim();
-    if (!topic || !content) return;
+    if (!topic || !content || injectingBusy) return;
+    // 同主题旧条目会被替换（含它已有的章号窗），这是破坏性操作，必须确认。
+    // 用面板内 ConfirmDialog（Portal + Shadow DOM 友好），不用 window.confirm。
+    const existing = character.cognition.find((item) => item.topic === topic);
+    if (existing) {
+      setPendingInject(character);
+      return;
+    }
+    await performInject(character);
+  };
+
+  const performInject = async (character: Character) => {
+    const topic = injectDraft.topic.trim();
+    const content = injectDraft.content.trim();
+    if (!topic || !content || injectingBusy) return;
+    const fromChapter = parseChapterWindow(injectDraft.fromChapter);
+    const untilChapter = parseChapterWindow(injectDraft.untilChapter);
+    setInjectingBusy(true);
     try {
       const entry = {
         id: `cog-${Date.now().toString(36)}`,
@@ -1050,22 +1143,31 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
         content,
         certainty: injectDraft.certainty,
         note: tr("作者在推演面板手动注入"),
+        // 章号窗：不写就等于「从第 1 章起一直知道」，会打破作者自己的信息不对称。
+        fromChapter,
+        untilChapter,
       };
       await apiPatch<Character>(`/api/characters/${character.id}`, {
+        // 带乐观锁：角色卡编辑器可能在别处改了这条角色，不能静默盖掉。
+        expectedUpdatedAt: character.updatedAt,
         cognition: [...character.cognition.filter((item) => item.topic !== topic), entry],
       });
       toast({ title: tr("已注入一条认知"), tone: "success" });
       setInjecting(null);
-      setInjectDraft({ topic: "", content: "", certainty: "suspected" });
+      setInjectDraft({ topic: "", content: "", certainty: "suspected", fromChapter: "", untilChapter: "" });
+      lastInjectTargetRef.current = null;
       void charactersApi.refresh();
     } catch (err) {
       toast({ title: tr("注入失败"), description: err instanceof Error ? err.message : String(err), tone: "error" });
+    } finally {
+      setInjectingBusy(false);
     }
   };
 
   // 事件按章节排成时间线：同章内按登记时间升序；未绑定章节的排在最后。
   // 「只看张力节点」用筛选器的分数做过滤，仍按章节分组，避免作者在流水账里翻找。
-  const tensionIds = React.useMemo(() => new Set(sifted.nodes.map((node) => node.event.id)), [sifted.nodes]);
+  // 用未截断的够分集合：sifted.nodes 只留前 8 条用于展示，筛选视图不该把第 9 名之后的事件吞掉。
+  const tensionIds = sifted.nodeIds;
   const timeline = React.useMemo(() => {
     const groups: { chapterId: string | null; title: string; items: EmergenceEvent[] }[] = [];
     const source = tensionOnly ? events.filter((event) => tensionIds.has(event.id)) : events;
@@ -1090,6 +1192,16 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+        {loadError || auxiliaryError ? (
+          <div className="mb-3 space-y-2">
+            {loadError ? (
+              <InlineError message={tr("推演数据加载失败，请重试。")} onRetry={() => void refreshAll()} />
+            ) : null}
+            {auxiliaryError && !loadError ? (
+              <InlineError message={tr("角色 / 章节资料加载失败，部分视图可能不完整。")} onRetry={() => void refreshAll()} />
+            ) : null}
+          </div>
+        ) : null}
         {/* ---------------- 推演 ---------------- */}
         {view === "runs" ? (
           <div className="space-y-3">
@@ -1122,6 +1234,7 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
                       <button
                         key={character.id}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => setAgentPick((prev) => (
                           prev.includes(character.id)
                             ? prev.filter((id) => id !== character.id)
@@ -1195,14 +1308,19 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
                 )}
               </div>
               {running && stage ? (
-                <p className="mt-2 rounded-md border border-dashed border-line px-2 py-1 text-[11.5px] leading-5 text-ink-2">
-                  {tr(stage.label)}
-                  {stage.detail ? <span className="text-ink-3"> · {tr(stage.detail)}</span> : null}
+                <p
+                  role="status"
+                  aria-live="polite"
+                  aria-atomic="true"
+                  className="mt-2 rounded-md border border-dashed border-line px-2 py-1 text-[11.5px] leading-5 text-ink-2"
+                >
+                  {tr(stage.label, stage.detailValues)}
+                  {stage.detail ? <span className="text-ink-3"> · {tr(stage.detail, stage.detailValues)}</span> : null}
                 </p>
               ) : null}
               {runError ? <div className="mt-2"><InlineError message={tr(runError)} onRetry={() => void startRun()} /></div> : null}
             </div>
-            {axioms.length === 0 && !running ? (
+            {axiomsApi.data !== undefined && axioms.length === 0 && !running ? (
               <div className="rounded-lg border border-dashed border-line px-3 py-2 text-[12px] leading-5 text-ink-3">
                 {tr("还没有世界公理。先在「公理」页签登记几条，推演才有约束基座；没有公理时推演请求会被拒绝。")}
               </div>
@@ -1297,6 +1415,13 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
                       ) : null}
                       {event.actors.length ? (
                         <p className="mt-1 text-[11.5px] text-ink-3">{tr("涉及")}：{event.actors.join("、")}</p>
+                      ) : null}
+                      {event.place || event.storyTime ? (
+                        <p className="mt-1 text-[11.5px] text-ink-3">
+                          {event.place ? <>{tr("地点")}：{event.place}</> : null}
+                          {event.place && event.storyTime ? " · " : null}
+                          {event.storyTime ? <>{tr("故事时间")}：{event.storyTime}</> : null}
+                        </p>
                       ) : null}
                       {event.description ? <p className="mt-1.5 text-[12.5px] leading-6 text-ink">{event.description}</p> : null}
                       {event.causality ? (
@@ -1405,6 +1530,7 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
                                 key={index}
                                 size="sm"
                                 variant="secondary"
+                                title={direction}
                                 onClick={() => {
                                   setCatalyst(direction);
                                   setFromEventId(node.event.id);
@@ -1429,7 +1555,9 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
         {/* ---------------- 角色 ---------------- */}
         {view === "cast" ? (
           <div className="space-y-2.5">
-            {characters.length === 0 ? (
+            {!charactersApi.data ? (
+              <Skeleton className="h-24 w-full" />
+            ) : characters.length === 0 ? (
               <EmptyState
                 title={tr("还没有角色卡")}
                 description={tr("先建角色，登记显性目标与隐性层（自我叙事 / 恐惧 / 执念 / 偏差），逐角色提议才有依据。")}
@@ -1526,15 +1654,26 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
                       </p>
                     ) : null}
                     <div className="mt-2 flex flex-wrap justify-end gap-2">
-                      <Button size="sm" variant="secondary" onClick={() => {
-                        setAgentPick([character.id]);
-                        setView("runs");
-                      }}>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={!character.aiVisible}
+                        title={character.aiVisible ? undefined : tr("该角色对 AI 隐藏，不能上场")}
+                        onClick={() => {
+                          setAgentPick([character.id]);
+                          setView("runs");
+                        }}
+                      >
                         {tr("只让他上场")}
                       </Button>
                       <Button size="sm" variant="secondary" onClick={() => {
-                        setInjecting(injecting === character.id ? null : character.id);
-                        setInjectDraft({ topic: "", content: "", certainty: "suspected" });
+                        const next = injecting === character.id ? null : character.id;
+                        setInjecting(next);
+                        // 只在切换到「另一个角色」时清空草稿；收起再展开同一角色时保留已输入内容。
+                        if (next && next !== injecting && lastInjectTargetRef.current !== character.id) {
+                          setInjectDraft({ topic: "", content: "", certainty: "suspected", fromChapter: "", untilChapter: "" });
+                          lastInjectTargetRef.current = character.id;
+                        }
                       }}>
                         {tr("注入一条认知")}
                       </Button>
@@ -1558,11 +1697,36 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
                           value={injectDraft.certainty}
                           onChange={(event) => setInjectDraft((prev) => ({ ...prev, certainty: event.target.value as CognitionCertainty }))}
                         />
+                        <div className="grid grid-cols-2 gap-2">
+                          <Input
+                            label={tr("自第几章")}
+                            type="number"
+                            min={1}
+                            inputMode="numeric"
+                            placeholder={tr("留空 = 一直有效")}
+                            aria-label={tr("从第几章获知（留空 = 一直知道）")}
+                            value={injectDraft.fromChapter}
+                            onChange={(event) => setInjectDraft((prev) => ({ ...prev, fromChapter: event.target.value }))}
+                          />
+                          <Input
+                            label={tr("至第几章")}
+                            type="number"
+                            min={1}
+                            inputMode="numeric"
+                            placeholder={tr("留空 = 一直有效")}
+                            aria-label={tr("到第几章被推翻（留空 = 至今成立）")}
+                            value={injectDraft.untilChapter}
+                            onChange={(event) => setInjectDraft((prev) => ({ ...prev, untilChapter: event.target.value }))}
+                          />
+                        </div>
+                        <p className="text-[10.5px] leading-4 text-ink-3">
+                          {tr("不填章号 = 角色从第 1 章起就知道；填了才按章号窗生效，不会打破信息不对称。")}
+                        </p>
                         <div className="flex justify-end">
                           <Button
                             size="sm"
-                            loading={false}
-                            disabled={!injectDraft.topic.trim() || !injectDraft.content.trim()}
+                            loading={injectingBusy}
+                            disabled={!injectDraft.topic.trim() || !injectDraft.content.trim() || injectingBusy}
                             onClick={() => void injectCognition(character)}
                           >
                             {tr("写入认知")}
@@ -1606,7 +1770,7 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
                       <Badge tone={axiom.precision === "edge" ? "gold" : "jade"}>
                         {tr(AXIOM_PRECISION_LABEL[axiom.precision])}
                       </Badge>
-                      <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{axiom.title}</p>
+                      <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink" title={axiom.title}>{axiom.title}</p>
                     </div>
                     <div className="flex items-center gap-1">
                       <IconButton
@@ -1659,7 +1823,7 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex min-w-0 flex-1 items-center gap-1.5">
                       <Badge tone={anchor.active ? "jade" : "default"}>{anchor.active ? tr("生效") : tr("停用")}</Badge>
-                      <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{anchor.title}</p>
+                      <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink" title={anchor.title}>{anchor.title}</p>
                     </div>
                     <div className="flex items-center gap-1">
                       <Button size="sm" variant="ghost" onClick={() => void toggleAnchor(anchor, !anchor.active)}>
@@ -1684,8 +1848,21 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
       </div>
 
       {/* 编辑器与确认框 */}
+      <ConfirmDialog
+        open={pendingInject !== null}
+        title={tr("覆盖同主题认知？")}
+        description={tr("同主题已有一条认知，覆盖会丢掉它原有的章号窗与内容。确定继续？")}
+        confirmText="确认"
+        onClose={() => setPendingInject(null)}
+        onConfirm={() => {
+          const target = pendingInject;
+          setPendingInject(null);
+          if (target) void performInject(target);
+        }}
+      />
       {editingEvent ? (
         <EventDialog
+          novelId={novelId}
           target={editingEvent}
           chapters={chapters}
           events={events}
@@ -1694,10 +1871,10 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
         />
       ) : null}
       {editingAxiom ? (
-        <AxiomDialog target={editingAxiom} onClose={() => setEditingAxiom(null)} onSaved={refreshAll} />
+        <AxiomDialog novelId={novelId} target={editingAxiom} onClose={() => setEditingAxiom(null)} onSaved={refreshAll} />
       ) : null}
       {editingAnchor ? (
-        <AnchorDialog target={editingAnchor} onClose={() => setEditingAnchor(null)} onSaved={refreshAll} />
+        <AnchorDialog novelId={novelId} target={editingAnchor} onClose={() => setEditingAnchor(null)} onSaved={refreshAll} />
       ) : null}
       <ConfirmDialog
         open={deletingRun !== null}
@@ -1706,10 +1883,12 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
           ? tr("本轮的候选列表会被删除；已采纳进正典的事件不受影响。此操作不可撤销。")
           : ""}
         danger
-        onClose={() => setDeletingRun(null)}
+        loading={deleting}
+        onClose={() => { if (!deleting) setDeletingRun(null); }}
         onConfirm={async () => {
-          if (deletingRun) await removeRun(deletingRun);
-          setDeletingRun(null);
+          if (deleting || !deletingRun) return;
+          setDeleting(true);
+          try { await removeRun(deletingRun); setDeletingRun(null); } finally { setDeleting(false); }
         }}
       />
       <ConfirmDialog
@@ -1719,10 +1898,12 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
           ? tr("「{title}」会从事件流中移除，后续推演与上下文不再把它当作已成立事实。已回写的角色卡不会自动回滚。此操作不可撤销。", { title: deletingEvent.title })
           : ""}
         danger
-        onClose={() => setDeletingEvent(null)}
+        loading={deleting}
+        onClose={() => { if (!deleting) setDeletingEvent(null); }}
         onConfirm={async () => {
-          if (deletingEvent) await removeEvent(deletingEvent);
-          setDeletingEvent(null);
+          if (deleting || !deletingEvent) return;
+          setDeleting(true);
+          try { await removeEvent(deletingEvent); setDeletingEvent(null); } finally { setDeleting(false); }
         }}
       />
       <ConfirmDialog
@@ -1732,10 +1913,12 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
           ? tr("「{title}」会从约束基座中移除，之后的推演不再受它约束。此操作不可撤销。", { title: deletingAxiom.title })
           : ""}
         danger
-        onClose={() => setDeletingAxiom(null)}
+        loading={deleting}
+        onClose={() => { if (!deleting) setDeletingAxiom(null); }}
         onConfirm={async () => {
-          if (deletingAxiom) await removeAxiom(deletingAxiom);
-          setDeletingAxiom(null);
+          if (deleting || !deletingAxiom) return;
+          setDeleting(true);
+          try { await removeAxiom(deletingAxiom); setDeletingAxiom(null); } finally { setDeleting(false); }
         }}
       />
       <ConfirmDialog
@@ -1745,10 +1928,12 @@ export function EmergencePanel({ novelId }: { novelId: string }) {
           ? tr("「{title}」会从推演与写作上下文中移除。此操作不可撤销。", { title: deletingAnchor.title })
           : ""}
         danger
-        onClose={() => setDeletingAnchor(null)}
+        loading={deleting}
+        onClose={() => { if (!deleting) setDeletingAnchor(null); }}
         onConfirm={async () => {
-          if (deletingAnchor) await removeAnchor(deletingAnchor);
-          setDeletingAnchor(null);
+          if (deleting || !deletingAnchor) return;
+          setDeleting(true);
+          try { await removeAnchor(deletingAnchor); setDeletingAnchor(null); } finally { setDeleting(false); }
         }}
       />
     </div>

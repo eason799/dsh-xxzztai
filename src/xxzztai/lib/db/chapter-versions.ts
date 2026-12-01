@@ -2,7 +2,7 @@ import { ApiError } from "@/lib/api-utils"
 import type { ChapterVersion, ChapterVersionSummary } from "@/lib/chapter-version"
 import * as repo from "@/lib/repo"
 import type { Chapter } from "@/lib/types"
-import { countWords, uid } from "@/lib/ui/cn"
+import { countChars, uid } from "@/lib/ui/cn"
 import { all, get, nowIso, run, tx } from "./index"
 
 const summary = "id, chapter_title AS chapterTitle, word_count AS wordCount, source, created_at AS createdAt"
@@ -68,7 +68,7 @@ export function restoreChapterVersion(chapterId: string, versionId: string, expe
     const version = getChapterVersion(chapterId, versionId)
     if (chapter.content === version.content) return chapter
     insertVersion(chapter, "before_restore")
-    const restored = repo.updateChapter(chapterId, { content: version.content, wordCount: countWords(version.content) })
+    const restored = repo.updateChapter(chapterId, { content: version.content, wordCount: countChars(version.content) })
     repo.markArchiveStale(chapterId)
     // Directory order can span volumes with the same local chapter indexes.
     repo.markArchivesStaleAfter(chapter.novelId, null)

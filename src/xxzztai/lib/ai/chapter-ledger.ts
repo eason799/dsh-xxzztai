@@ -1,4 +1,4 @@
-import type { Chapter, Character, Foreshadow, StoryArchive } from "@/lib/types";
+import type { Chapter, ChapterBlueprint, Character, Foreshadow, StoryArchive } from "@/lib/types";
 import {
   COGNITION_CERTAINTY_LABEL,
   FORESHADOW_ADVANCE_LIMITS,
@@ -68,10 +68,13 @@ export interface ChapterLedger {
   hasArchives: boolean;
   sections: ChapterLedgerSection[];
   counts: {
-    /** 需要动笔前看一眼的条数（缺状态 / 被抑制 / 到期伏笔 / 未决冲突 / 本章后才知道 / 空账） */
+    /** 需要动笔前看一眼的条数（在场缺状态 / 被抑制 / 到期伏笔 / 未决冲突 / 本章后才知道 / 空账） */
     attention: number;
     statusAvailable: number;
+    /** 缺状态总数（在场 + 不在场），用于「状态 4/17」这类总览 */
     statusMissing: number;
+    /** 不在本章出场、缺状态的角色数：不计入待核对 */
+    statusMissingHidden: number;
     hidden: number;
     dueForeshadows: number;
   linkedForeshadows: number;
@@ -88,6 +91,25 @@ function clip(text: string): string {
   return value.length > NOTE_LIMIT ? `${value.slice(0, NOTE_LIMIT)}…` : value;
 }
 
+/** 剥掉 HTML 标签，只留正文字面，用于按名字 / 别名判断本章出场。 */
+function chapterProseText(content: string): string {
+  return (content ?? "").replace(/<[^>]*>/g, " ");
+}
+
+/**
+ * 这个角色算不算本章出场：名字或别名出现在本章正文，或写进了本章章纲的分场计划。
+ * 群像书里一多半角色本章根本不在场，缺状态提醒只点名在场的，不在场的计数但不列出来。
+ */
+function presentInChapter(character: Character, proseText: string, blueprint: ChapterBlueprint | undefined): boolean {
+  const probes = [character.name, ...character.aliases]
+    .map((probe) => probe.trim())
+    .filter(Boolean);
+  if (!probes.length) return false;
+  const blueprintNames = (blueprint?.scenes ?? []).flatMap((scene) => scene.characters ?? []);
+  const haystack = `${proseText} ${blueprintNames.join(" ")}`;
+  return probes.some((probe) => haystack.includes(probe));
+}
+
 function section(
   code: ChapterLedgerSectionCode,
   items: ChapterLedgerItem[],
@@ -102,10 +124,13 @@ export interface ChapterLedgerInput {
   archives: StoryArchive[];
   characters: Character[];
   foreshadows: Foreshadow[];
+  /** 本章章纲（只读，用于判断哪些角色是本章出场）；缺省时只按正文匹配 */
+  blueprint?: ChapterBlueprint;
 }
 
 export function buildChapterLedger(input: ChapterLedgerInput): ChapterLedger {
-  const { chapter, chapters, archives, characters, foreshadows } = input;
+  const { chapter, chapters, archives, characters, foreshadows, blueprint } = input;
+  const proseText = chapterProseText(chapter.content);
   const chapterNo = Math.max(1, chapters.findIndex((item) => item.id === chapter.id) + 1 || chapter.orderIndex + 1);
   const orderByChapterId = new Map(chapters.map((item, index) => [item.id, index + 1]));
   const titleOf = (chapterId: string): string =>
@@ -124,6 +149,8 @@ export function buildChapterLedger(input: ChapterLedgerInput): ChapterLedger {
   /* ---------- 1. 角色状态：取自哪份档案 ---------- */
   const available: ChapterLedgerItem[] = [];
   const missing: ChapterLedgerItem[] = [];
+  /** 不在本章出场、缺状态的角色：计数进总表，但不列进对账卡（避免群像书一屏全是无关角色） */
+  let missingOffscreen = 0;
   const hidden: ChapterLedgerItem[] = [];
   const noArchiveItems: ChapterLedgerItem[] = [];
   // 新书一章档案都没有时，所有角色都走角色卡，这一组不该变成一排黄色告警。
@@ -164,12 +191,14 @@ export function buildChapterLedger(input: ChapterLedgerInput): ChapterLedger {
         note: clip(state.text),
         tone: "ok",
       });
-    } else {
+    } else if (presentInChapter(character, proseText, blueprint)) {
       missing.push({
         label: character.name,
         detail: "本章之前没有可用状态，终态不注入",
         tone: "warn",
       });
+    } else {
+      missingOffscreen += 1;
     }
   }
   if (noArchives) {
@@ -294,9 +323,17 @@ export function buildChapterLedger(input: ChapterLedgerInput): ChapterLedger {
     return rightNo - leftNo;
   });
 
+  const missingSection: ChapterLedgerSection | null = missing.length
+    ? {
+        code: "STATUS_MISSING",
+        items: missing.slice(0, MAX_ITEMS),
+        more: missingOffscreen + Math.max(0, missing.length - MAX_ITEMS),
+      }
+    : null;
+
   const sections = [
     section("STATUS_NO_ARCHIVE", noArchiveItems),
-    section("STATUS_MISSING", missing),
+    missingSection,
     section("STATUS_HIDDEN", hidden),
     section("FORESHADOW_DUE", dueItems),
     section("FORESHADOW_LINKED", linkedForeshadows),
@@ -315,7 +352,8 @@ export function buildChapterLedger(input: ChapterLedgerInput): ChapterLedger {
       conflicts.length +
       upcoming.length,
     statusAvailable: available.length,
-    statusMissing: missing.length,
+    statusMissing: missing.length + missingOffscreen,
+    statusMissingHidden: missingOffscreen,
     hidden: hidden.length,
     dueForeshadows: dueForeshadows.length,
     linkedForeshadows: linkedForeshadows.length,

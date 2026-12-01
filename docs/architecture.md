@@ -68,7 +68,8 @@ SQLite，默认 `$DSH_HOME/xxzztai/xxzztai.db`；可用 `XXZZTAI_DB_PATH` 或插
 | `agent_runs`（及 changes 载荷） | 多步任务的运行记录、候选改动与状态、三色灯结论与连续打回轮次 |
 | `memory_revisions` / `memory_artifacts` | 采纳 / 撤回的版本收据、哈希与逐项产物，供只读回查 |
 | `providers` / `app_settings` / `prompt_presets` | 模型服务、设置、提示词预设 |
-| `ai_logs` / `word_snapshots` | 用量日志、字数快照 |
+| `ai_logs` / `word_snapshots` | 用量日志、全库字数流水（按本地日） |
+| `novel_word_snapshots` | 按作品的字数流水（(date, novel_id) 为主键，0.9.0 起） |
 
 数据库是唯一事实来源；前端不存草稿副本（AI 审阅状态由服务端的 run 记录恢复）。
 
@@ -97,5 +98,7 @@ AI 的写作请求采用「稳定资料在前、当前正文与临时任务在�
 
 - 模型调用一律经宿主半区的桥（`HarnessBridge`），浏览器侧不接触凭据、不直连 DeepSeek。
 - 插件不采集遥测，不上传书稿；只有你实际发起 AI 请求时，相关上下文才会发给你选择的 DeepSeek 服务。
-- 不支持第三方网关；多服务商适配已在插件化时移除。
+- 聊天模型走 DeepSeek 官方地址、账号路由与 Harness 通道；自定义 Base URL 也支持（OpenAI 兼容接口），但只接受 https——只有本机与内网地址（供自建 Ollama 之类）可以用 http；`file://` 等非 HTTP 方案、链路本地地址（如云厂商的 `169.254.169.254` 元数据端点）一律拒绝。图像生成可接任意 OpenAI 兼容服务，受同一条地址策略约束；服务端回传的图片地址（`data[0].url`）同样要过这条策略并要求与 Base URL 同源（v0.14.6 起）。所有出站请求都不跟随重定向（`redirect: "error"`），一个合规地址的 302 不能把请求带到别处。
+- `providers` 里的 Key 与图像 Key 以明文存在 SQLite 中，接口只回掩码；这是本地优先的取舍，数据目录放在共享位置时请自行加密，备份是否带 Key 由导出选项决定。
+- `/api/novels/:id` 管作品本身（增删改查、导出），`/api/novel/:novelId/*` 管依附作品的资源（目录树、章节、配图、推演）；两者都挂在 `/xxzztai` 前缀下。
 - 宿主侧改动需要重启 Harness 才生效，浏览器侧改动刷新即可（资源 URL 带内容哈希，`rev` 变化即拉新包）。

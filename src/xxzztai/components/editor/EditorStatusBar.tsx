@@ -83,7 +83,7 @@ export function EditorStatusBar({
       aria-label={tr("写作状态栏")}
     >
       <div className={styles.content}>
-        <span className="tabular-nums">{tr("{words} 字", { words: formatWords(wordCount) })}</span>
+        <span className="tabular-nums" title={tr("含标点，与平台后台同口径")}>{tr("{words} 字", { words: formatWords(wordCount) })}</span>
         <span className="h-3 w-px bg-line" aria-hidden />
         <span className={cn(styles.paragraphs, "tabular-nums")} title={tr("按非空段落统计")}>
           {tr("段落 {n}", { n: paragraphCount, count: paragraphCount })}

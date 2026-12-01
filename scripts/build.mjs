@@ -144,8 +144,15 @@ await run(process.execPath, [
   "-o", "client/styles.generated.css",
   "--minify",
 ])
+// 之前是「先让 Tailwind 写文件，再用 flag:a 手工追加模块 CSS + '\n'」。那一步依赖
+// Tailwind 输出结尾恰好没有换行；哪天它变了，两段 CSS 就会粘成一条坏规则。
+// 改成一次读完、显式用空行分隔、一次写入，并对两段都做非空断言。
+const generatedPath = path.join(root, "client", "styles.generated.css")
+const generatedCss = (await readFile(generatedPath, "utf8")).replace(/^\uFEFF/, "")
 const statusBarCss = await readFile(path.join(deskRoot, "components", "editor", "EditorStatusBar.module.css"), "utf8")
-await writeFile(path.join(root, "client", "styles.generated.css"), `\n${statusBarCss}`, { flag: "a" })
+if (!generatedCss.trim()) throw new Error("Tailwind 产物为空：检查 client/app.css 与 @source 配置")
+if (!statusBarCss.trim()) throw new Error("EditorStatusBar.module.css 为空：状态栏样式会丢")
+await writeFile(generatedPath, `${generatedCss.trimEnd()}\n\n${statusBarCss.trim()}\n`, "utf8")
 
 await buildOrFail({
   entryPoints: [path.join(root, "client", "index.tsx")],

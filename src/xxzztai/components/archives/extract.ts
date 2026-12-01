@@ -7,7 +7,7 @@
  * 这里负责消费流、返回结果，调用方拿到结果后刷新档案列表即可。
  */
 import { apiUrl } from "@/lib/client/api";
-import { t } from "@/lib/i18n/core";
+import { getXxzztaiLocale, t } from "@/lib/i18n/core";
 import type { AiStreamEvent, StoryArchive } from "@/lib/types";
 
 export interface ArchiveExtractResult {
@@ -36,7 +36,7 @@ export async function extractChapterArchive({
     response = await fetch(apiUrl("/api/ai/archives/extract"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ novelId, chapterId }),
+      body: JSON.stringify({ novelId, chapterId, locale: getXxzztaiLocale() }),
       signal,
     });
   } catch (err) {

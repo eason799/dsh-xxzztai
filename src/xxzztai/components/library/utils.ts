@@ -1,28 +1,18 @@
+import { fileNameFrom, saveBlob } from "@/lib/client/download";
+
+export { fileNameFrom };
+
 import type { NovelListItem } from "./types";
 import { apiUrl, parseResponse } from "@/lib/client/api";
 
 export interface NovelExportOptions {
-  format?: "md" | "txt";
+  /** epub 自带插图与目录，不需要 pack */
+  format?: "md" | "txt" | "epub";
   scope?: "book" | "chapter" | "volume";
   /** 服务端没给文件名时的兜底前缀（通常是书名） */
   title?: string;
   /** 把插图和 Markdown 一起打包成 zip；只支持 Markdown */
   pack?: "zip";
-}
-
-/** 从 Content-Disposition 取文件名：服务端同时给了 ASCII 名与 RFC 5987 的 UTF-8 名 */
-function fileNameFrom(header: string | null): string | null {
-  if (!header) return null;
-  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header);
-  if (encoded) {
-    try {
-      return decodeURIComponent(encoded[1].trim());
-    } catch {
-      return null;
-    }
-  }
-  const plain = /filename="([^"]+)"/i.exec(header);
-  return plain ? plain[1] : null;
 }
 
 /**
@@ -49,16 +39,7 @@ export async function saveNovelExport(novelId: string, options: NovelExportOptio
   const blob = await res.blob();
   const filename = fileNameFrom(res.headers.get("content-disposition"))
     ?? `${options.title || novelId}-${scope}.${options.pack === "zip" ? "zip" : format}`;
-  const href = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = href;
-  anchor.download = filename;
-  anchor.rel = "noopener";
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  // 立刻 revoke 会让部分浏览器取消下载，等一个任务周期再回收。
-  setTimeout(() => URL.revokeObjectURL(href), 0);
+  saveBlob(blob, filename);
   return { filename };
 }
 

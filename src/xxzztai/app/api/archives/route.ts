@@ -26,6 +26,8 @@ const ARCHIVE_FIELDS: FieldSpec = {
   ledger: "json",
   timeline: "json",
   foreshadows: "json",
+  knowledge: "json",
+  knowledgeUse: "json",
   conflicts: "json",
   status: "str",
   sourceWordCount: "num",
@@ -39,6 +41,8 @@ const LIST_KEYS = [
   "ledger",
   "timeline",
   "foreshadows",
+  "knowledge",
+  "knowledgeUse",
   "conflicts",
 ] as const;
 

@@ -18,6 +18,7 @@ export const POST = handle(async (req) => {
     mode?: string;
     agentIds?: string[];
     fromEventId?: string | null;
+    locale?: string;
   }>(req);
   if (!body.novelId) throw new ApiError("缺少 novelId", 400);
   const mode = body.mode && MODES.has(body.mode) ? (body.mode as EmergenceMode) : undefined;
@@ -43,6 +44,7 @@ export const POST = handle(async (req) => {
       mode,
       agentIds,
       fromEventId: body.fromEventId ?? null,
+      locale: body.locale === "en" ? "en" : "zh",
       signal: linkedSignal(req, signal),
     }),
   );

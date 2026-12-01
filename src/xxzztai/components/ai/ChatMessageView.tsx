@@ -46,6 +46,7 @@ export interface ChatMessageViewProps {
   pricing?: AiPricing;
   disableActions?:boolean;
   onContinue?:(text:string, runId:string)=>void;
+  onResume?:(text:string, runId:string)=>void;
   className?: string;
 }
 
@@ -62,6 +63,7 @@ export const ChatMessageView = React.memo(function ChatMessageView({
   pricing,
   disableActions,
   onContinue,
+  onResume,
   className,
 }: ChatMessageViewProps) {
   const tr = useT();
@@ -169,7 +171,7 @@ export const ChatMessageView = React.memo(function ChatMessageView({
 
         {message.actions.filter(a=>a.type==="agent-run").map(action=>{
           const runId=(action.payload as {runId?:string})?.runId;
-          return runId?<AgentRunCard key={runId} runId={runId} novelId={novelId} initial={message.agentRun} thought={message.agentThought} liveReply={message.agentReply} streaming={isStreaming} disabled={disableActions} onContinue={onContinue}/>:null;
+          return runId?<AgentRunCard key={runId} runId={runId} novelId={novelId} initial={message.agentRun} thought={message.agentThought} liveReply={message.agentReply} streaming={isStreaming} disabled={disableActions} onContinue={onContinue} onResume={onResume}/>:null;
         })}
         {message.actions.some(a=>a.type!=="agent-run") ? (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">

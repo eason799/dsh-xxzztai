@@ -2,7 +2,7 @@ import * as repo from "@/lib/repo";
 import { all, get, run as sql, tx } from "@/lib/db";
 import { recordMemoryRevision, type AuditedChange } from "@/lib/db/memory-revisions";
 import { ApiError } from "@/lib/api-utils";
-import { countWords, stripHtml, uid } from "@/lib/ui/cn";
+import { countChars, stripHtml, uid } from "@/lib/ui/cn";
 import { sameFields, validatePatch } from "./schema";
 import { applyBlockDiff, diffBlocks } from "@/lib/diff/blocks";
 import type { AgentChange, AgentRun, EntityKind, Fields } from "./types";
@@ -12,6 +12,7 @@ import { applyChapterDirectoryAction, chapterDependencies, undoChapterDirectoryA
 import { applyChapterPair, undoChapterPair } from "./chapter-pair";
 import { applyChapterBatch, undoChapterBatch } from "./chapter-batch";
 import { isChapterOperation } from "./types";
+import { scheduleArchiveRefresh } from "@/lib/ai/archive-queue";
 
 const linkReaders = {
   chapter: repo.getChapter,
@@ -52,6 +53,42 @@ export function getRun(id: string): AgentRun {
   const row = get<{data:string}>("SELECT data FROM agent_runs WHERE id=?",[id]);
   if (!row) throw new ApiError("任务不存在",404);
   return JSON.parse(row.data) as AgentRun;
+}
+
+/**
+ * 宿主重启后，把上一轮停在 running 的 run 标成 aborted。
+ *
+ * 没有这一步的话，进程被杀（或抛出未捕获异常）留下的 run 会永远停在 running：
+ * 重试会被 run.ts 的「任务仍在运行」409 挡掉，应用候选会被 store 的
+ * 「任务还在运行」409 挡掉，作者只能看着一张动不了的任务卡。
+ * 与 archive_jobs 的处理同理（见 lib/archive-jobs.ts 的 resetInterruptedArchiveJobs）：
+ * 已生成的候选全都留着，只是不再声称自己还在跑。
+ */
+export function resetInterruptedAgentRuns(): number {
+  const rows = all<{id:string;data:string}>("SELECT id,data FROM agent_runs");
+  let reset = 0;
+  for (const row of rows) {
+    let run: AgentRun;
+    try {
+      run = JSON.parse(row.data) as AgentRun;
+    } catch {
+      continue;
+    }
+    if (run.status !== "running") continue;
+    run.status = "aborted";
+    run.errorCode = "AGENT_INTERRUPTED";
+    run.error = "宿主重启，任务已中断；已生成的候选仍然保留";
+    for (const step of run.steps ?? []) {
+      if (step.status !== "running") continue;
+      step.status = "error";
+      step.detail = run.error;
+    }
+    delete run.answering;
+    run.updatedAt = new Date().toISOString();
+    sql("UPDATE agent_runs SET data=? WHERE id=?", [JSON.stringify(run), run.id]);
+    reset += 1;
+  }
+  return reset;
 }
 
 /** Publish a replacement and retire its old candidates in the same transaction. */
@@ -271,7 +308,7 @@ function write(kind: EntityKind,id: string | null,novelId: string, patch: Fields
   validateLinks(kind,patch,novelId,id);
   switch(kind) {
     case "chapter": {
-      const data = {...patch,...(typeof patch.content==="string" ? {wordCount:countWords(patch.content)} : {})};
+      const data = {...patch,...(typeof patch.content==="string" ? {wordCount:countChars(patch.content)} : {})};
       const ch = id ? repo.updateChapter(id,data) : repo.updateChapter(repo.createChapter(novelId,data as Partial<import("@/lib/types").Chapter>).id,data);
       if (typeof patch.content==="string") {
         repo.markArchiveStale(ch.id);
@@ -292,7 +329,12 @@ function write(kind: EntityKind,id: string | null,novelId: string, patch: Fields
 }
 
 export function applyChanges(id: string, selections: {id:string; fields?:string[]; blocks?:string[]}[]): AgentRun {
-  return tx(()=>{
+  // 应用会对已定稿章节改正文；这类改动不经过 /api/chapters，服务端不会自动排档案，
+  // 所以在这里记账，事务提交后再统一排进档案队列（排进事务里会和抽取抢连接）。
+  const touchedChapters = new Set<string>();
+  // 正文候选（AI 写的 / 改的章节）。应用它是作者审过、点过「应用」的明确动作，与定稿同级。
+  const proseWritten = new Set<string>();
+  const result = tx(() => {
     const value = getRun(id);
     const audit: AuditedChange[] = [];
     if (value.status==="running") throw new ApiError("任务还在运行",409);
@@ -319,6 +361,11 @@ export function applyChanges(id: string, selections: {id:string; fields?:string[
         else applyChapterDirectoryAction(value, change);
         change.verdict = "green";
         const appliedId = change.appliedId ?? change.targetId ?? null;
+        if (appliedId) touchedChapters.add(appliedId);
+        if (change.targetId) touchedChapters.add(change.targetId);
+        if (change.chapterBatch) for (const entry of change.chapterBatch.entries) touchedChapters.add(entry.before.id);
+        if (change.chapterPair) touchedChapters.add(change.chapterPair.second.id);
+        if (change.chapterSplit?.saved) touchedChapters.add(change.chapterSplit.saved.id);
         const deleted = change.op === "delete" || change.chapterDirectory?.kind === "delete";
         audit.push({ changeId: change.id, kind: change.kind, targetId: appliedId,
           before: change.before ?? null,
@@ -378,6 +425,7 @@ export function applyChanges(id: string, selections: {id:string; fields?:string[
       }
       const saved=write(change.kind,target||null,value.novelId,patch);
       change.saved=saved; change.appliedId=String(saved.id); change.state="applied";
+      if (change.kind === "chapter") { touchedChapters.add(String(saved.id)); proseWritten.add(String(saved.id)); }
       // For singleton documents, targetId is the parent identity, not the row identity.
       if (["blueprint","outline","volume-outline"].includes(change.kind)) change.appliedId=target!;
       change.after=patch;
@@ -389,6 +437,19 @@ export function applyChanges(id: string, selections: {id:string; fields?:string[
     saveRun(value);
     return value;
   });
+  // 应用后自动排档案，分两档：
+  // · 已定稿 / 已有档案 → 重抽，刷新旧事实（过去只标过期不重排，事实底稿停在旧版本）；
+  // · 草稿且还没有档案、但正文是这次 AI 写进去的 → 首次建档。v0.14.4 把这类一律跳过，
+  //   理由是「草稿章没有旧事实要刷新」，漏掉了第一次建档：作者应用完还得去档案页手点一次。
+  // 只被目录操作（拆章 / 合并 / 移动 / 改名）碰到的草稿章仍按原规则，不额外烧模型。
+  for (const chapterId of touchedChapters) {
+    const chapter = repo.getChapter(chapterId);
+    if (!chapter || chapter.wordCount <= 0) continue;
+    if (chapter.status === "done" || repo.getArchiveByChapter(chapterId) || proseWritten.has(chapterId)) {
+      scheduleArchiveRefresh(chapter.novelId, chapterId);
+    }
+  }
+  return result;
 }
 
 export function undoChanges(id: string): AgentRun {

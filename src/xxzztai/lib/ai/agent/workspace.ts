@@ -1,6 +1,7 @@
 import * as repo from "@/lib/repo"
 import { flattenChapters, isAiVisibleAtChapter } from "@/lib/ai/context"
 import { candidateContext } from "./context"
+import { chapterRecall } from "./recall"
 import { chapterReadPage, TOOL_RECEIPT_LIMIT } from "./read-page"
 import { patchSchemas } from "./schema"
 import { cardKinds } from "./tools"
@@ -17,6 +18,18 @@ export function openWorkspace(novel: Novel, request: AgentRequest, config: Conte
   const materials = new Map<string, unknown>()
   const chapterPages = new Map<string, number>()
   const readBodies = new Map<string, { content: string; ranges: [number, number][] }>()
+  /**
+   * 写手侧的精简提醒（L0 硬契约 / 正典事件 / 前情摘要）。
+   * 只在真的要写正文时才建，按章号缓存一次：不写章的运行不该为它扫一遍库。
+   */
+  const recallCache = new Map<string, string>()
+  function recall(chapterId: string): string {
+    const cached = recallCache.get(chapterId)
+    if (cached !== undefined) return cached
+    const text = chapterRecall({ novelId: novel.id, chapterId, config })
+    recallCache.set(chapterId, text)
+    return text
+  }
   const visibleKinds: Partial<Record<EntityKind, boolean>> = {
     character: config.includeCharacters, world: config.includeWorld, location: config.includeWorld,
     foreshadow: config.includeForeshadows, axiom: config.includeAxioms, outline: config.includeNovelOutline,
@@ -201,7 +214,7 @@ export function openWorkspace(novel: Novel, request: AgentRequest, config: Conte
     return kind === "outline" ? novel.title : ""
   }
 
-  return { outlineTitle, chapterIndex, chapters, candidate, chapterCandidate, observed, materials, chapterPages, reviewedChapterBody, permitted, mentioned, read, readPage, search, cards }
+  return { outlineTitle, chapterIndex, chapters, candidate, chapterCandidate, observed, materials, chapterPages, reviewedChapterBody, permitted, mentioned, read, readPage, search, cards, recall }
 }
 
 export type Workspace = ReturnType<typeof openWorkspace>

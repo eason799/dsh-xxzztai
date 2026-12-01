@@ -29,7 +29,7 @@ DeepSeek's built-in catalog (as returned by Harness):
 
 - Opening the model services page syncs the catalog into the provider; new models in Harness are picked up automatically.
 - You can also type a model ID manually.
-- Reasoning levels: default / off / low / high / max, executed by Harness; thinking text is never written into the manuscript.
+- Reasoning levels: default / off / minimal / low / medium / high / extra high / max / ultra, executed by Harness; thinking text is never written into the manuscript.
 
 ## 3. Balance
 

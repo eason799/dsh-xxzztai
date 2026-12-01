@@ -139,7 +139,7 @@ export function ChapterLedgerPanel({ novelId, chapterId, onOpenChapter }: Chapte
                     >
                       <span className={`mt-1.5 size-1.5 shrink-0 rounded-full ${TONE_DOT[item.tone]}`} aria-hidden />
                       <p className="min-w-0 flex-1 text-[11.5px] leading-5 text-ink-2">
-                        <span className="font-medium text-ink-1">{item.label}</span>
+                        <span className="font-medium text-ink-1">{tr(item.label)}</span>
                         <span className="text-ink-3"> · {tr(item.detail, item.detailParams)}</span>
                         {item.note ? (
                           <span className="block truncate text-[11px] leading-4 text-ink-4">{item.note}</span>

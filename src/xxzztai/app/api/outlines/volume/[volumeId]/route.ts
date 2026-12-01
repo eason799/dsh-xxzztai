@@ -11,6 +11,10 @@ const VOLUME_OUTLINE_FIELDS: FieldSpec = {
   arcGoal: "str",
   keyEvents: "str[]",
   foreshadowPlan: "str[]",
+  theme: "str",
+  gain: "str",
+  powerCeiling: "str",
+  mapChange: "str",
 };
 
 export const GET = handle<{ volumeId: string }>(async (_request, { params }) => {

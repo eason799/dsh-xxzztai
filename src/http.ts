@@ -125,10 +125,26 @@ async function writeWebResponse(res: NodeResponse, response: Response): Promise<
       if (res.destroyed) return
       const chunk = Buffer.from(value)
       if (!res.write(chunk)) {
+        // 背压时只等 drain 会在客户端断开后永远挂住：socket 被销毁时 Node 只发 close，
+        // drain 不会再触发，这个请求就永远收不尾（导出中途关页面会积压挂起的 handler）。
         await new Promise<void>((resolve) => {
-          if (typeof res.once === "function") res.once("drain", resolve)
-          else res.on("drain", resolve)
+          const settle = () => {
+            res.off?.("drain", settle)
+            res.off?.("close", settle)
+            res.off?.("error", settle)
+            resolve()
+          }
+          if (typeof res.once === "function") {
+            res.once("drain", settle)
+            res.once("close", settle)
+            res.once("error", settle)
+          } else {
+            res.on("drain", settle)
+            res.on("close", settle)
+            res.on("error", settle)
+          }
         })
+        if (res.destroyed) return
       }
     }
   } finally {
@@ -150,6 +166,13 @@ export async function handleHttp(
   const url = new URL(req.url || "/", "http://xxzztai.local")
   const pathname = url.pathname.replace(new RegExp(`^${prefix}`), "") || "/"
   const method = (req.method || "GET").toUpperCase()
+  // 跨站表单 / fetch 能把任意站点变成写接口的调用方。浏览器一定会带 Sec-Fetch-Site，
+  // 非浏览器客户端（测试、脚本）不带这个头，照常放行；鉴权仍由宿主的 connection 负责。
+  const fetchSite = Array.isArray(req.headers["sec-fetch-site"]) ? req.headers["sec-fetch-site"][0] : req.headers["sec-fetch-site"]
+  if (method !== "GET" && method !== "HEAD" && fetchSite === "cross-site") {
+    json(res, 403, { error: "拒绝跨站请求" })
+    return
+  }
   const match = compiled.find((route) => route.regex.test(pathname))
   if (!match) {
     json(res, 404, { error: `接口不存在：${method} ${pathname}` })

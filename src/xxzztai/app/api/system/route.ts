@@ -32,7 +32,8 @@ export const POST = handle(async (request) => {
   try {
     await openFolder(dataDir);
   } catch {
-    throw new ApiError(`无法在这台机器上打开文件夹，请手动前往：${dataDir}`, 500);
+    // 不在错误里内插绝对路径：设置页已经拿得到 dataDir，由界面自己补全这句话。
+    throw new ApiError("无法在这台机器上打开文件夹，请手动前往数据目录", 500);
   }
   return ok({ opened: dataDir });
 });

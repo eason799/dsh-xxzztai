@@ -1,7 +1,7 @@
 import { ApiError } from "@/lib/api-utils"
 import { splitBlocks } from "@/lib/diff/blocks"
 import * as repo from "@/lib/repo"
-import { countWords, uid } from "@/lib/ui/cn"
+import { countChars, uid } from "@/lib/ui/cn"
 import type { z } from "zod"
 import { chapterPositions, hasChapterConflict, readSavedChapter } from "./chapter-directory"
 import { editProse, escapeProse } from "./prose-edit"
@@ -217,7 +217,7 @@ export function applyChapterBatch(run: AgentRun, change: AgentChange) {
   if (!sameFields(batch.orderBefore, batch.orderAfter)) repo.setChapterPositions(run.novelId, batch.orderAfter)
   for (const entry of batch.entries) {
     entry.saved = repo.updateChapter(entry.before.id, entry.after.content === undefined
-      ? entry.after : { ...entry.after, wordCount: countWords(entry.after.content) })
+      ? entry.after : { ...entry.after, wordCount: countChars(entry.after.content) })
   }
   change.appliedId = change.targetId!
   change.state = "applied"

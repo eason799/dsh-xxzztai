@@ -639,6 +639,11 @@ export function AiPanel({
     setDrafts((prev) => ({ ...prev, [activeTabKeyRef.current]: text }));
     setFocusSignal((value) => value + 1);
   }, []);
+  // 步数耗尽的收尾不该再让作者按一次发送：直接带着「接着上一轮」的上下文开跑。
+  const handleResume = React.useCallback((text: string, runId: string) => {
+    handleContinue(text, runId);
+    void sendAgent(text);
+  }, [handleContinue, sendAgent]);
 
   const handleCopy = React.useCallback(
     async (message: UIMessage) => {
@@ -994,6 +999,7 @@ export function AiPanel({
                   onApplyAction={handleAction}
                   disableActions={chat.streaming}
                   onContinue={handleContinue}
+                  onResume={handleResume}
                   pricing={settings?.aiPricing ?? statsApi.data?.aiPricing}
                 />
                 {message.codexItems && message.codexItems.length > 0 ? (

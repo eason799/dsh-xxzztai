@@ -19,7 +19,7 @@ import {
 import { apiPost, apiUrl, notifyDataChanged, useApi } from "@/lib/client/api";
 import { useT } from "@/lib/i18n";
 import type { ImportChapterDraft, Novel, SystemInfo } from "@/lib/types";
-import { countWords, formatWords } from "@/lib/ui/cn";
+import { countChars, formatWords } from "@/lib/ui/cn";
 import { saveNovelExport } from "@/components/library/utils";
 import type { NovelListResponse } from "@/components/library/types";
 import { BackupSection } from "./BackupSection";
@@ -63,7 +63,7 @@ export function DataSection({ saveSettings }: { saveSettings: () => Promise<void
   const [demoLoading, setDemoLoading] = React.useState(false);
 
   const novels = novelsApi.data?.items ?? [];
-  const importWords = chapters.reduce((sum, chapter) => sum + countWords(chapter.content), 0);
+  const importWords = chapters.reduce((sum, chapter) => sum + countChars(chapter.content), 0);
   const canImport = chapters.length > 0 && (targetMode === "existing" ? Boolean(targetNovelId) : Boolean(newTitle.trim()));
 
   React.useEffect(() => {
@@ -168,7 +168,7 @@ export function DataSection({ saveSettings }: { saveSettings: () => Promise<void
     });
   };
 
-  const exportNovels = async (novelIds: string[], format: "md" | "txt", pack?: "zip") => {
+  const exportNovels = async (novelIds: string[], format: "md" | "txt" | "epub", pack?: "zip") => {
     if (novelIds.length === 0) return;
     try {
       await saveGuard.flush();
@@ -219,9 +219,12 @@ export function DataSection({ saveSettings }: { saveSettings: () => Promise<void
     try {
       await apiPost("/api/system", { action: "open-data-dir" });
     } catch (cause) {
+      // 服务端只给通用文案，具体目录由界面补上（它已经拿得到 dataDir）。
+      const dir = systemApi.data?.dataDir;
+      const message = cause instanceof Error ? cause.message : "";
       toast({
         title: tr("无法打开文件夹"),
-        description: cause instanceof Error ? cause.message : systemApi.data?.dataDir,
+        description: dir ? `${message || tr("无法打开文件夹")}：${dir}` : message,
         tone: "error",
       });
     } finally {
@@ -259,7 +262,7 @@ export function DataSection({ saveSettings }: { saveSettings: () => Promise<void
           {tr("数据库包含明文 API Key，请妥善保管。")}
         </p>
         <p className="mt-1.5 text-[12px] leading-6 text-ink-2">
-          {tr("插图不在数据库里：图片文件在数据库同目录的 illustrations/ 下，需整目录复制；JSON 备份只含文字，不含插图。")}
+          {tr("插图文件在数据库同目录的 illustrations/ 下；JSON 备份会连图片一起打包，恢复时写回这个目录。")}
         </p>
         <div className="mt-2.5 flex flex-wrap gap-2">
           <Button
@@ -347,6 +350,9 @@ export function DataSection({ saveSettings }: { saveSettings: () => Promise<void
                   <Button variant="ghost" size="sm" onClick={() => void exportNovels([novel.id], "md", "zip")}>
                     ZIP
                   </Button>
+                  <Button variant="ghost" size="sm" onClick={() => void exportNovels([novel.id], "epub")}>
+                    EPUB
+                  </Button>
                 </div>
               </li>
             ))}
@@ -403,7 +409,7 @@ export function DataSection({ saveSettings }: { saveSettings: () => Promise<void
                 <div key={`${chapter.title}-${index}`} className="flex items-center gap-2 text-[11.5px]">
                   <span className="w-6 shrink-0 text-right font-mono text-[10px] text-ink-3">{index + 1}</span>
                   <span className="min-w-0 flex-1 truncate text-ink-2">{chapter.title}</span>
-                  <span className="shrink-0 font-mono text-[10px] text-ink-3">{tr("{words} 字", { words: formatWords(countWords(chapter.content)) })}</span>
+                  <span className="shrink-0 font-mono text-[10px] text-ink-3">{tr("{words} 字", { words: formatWords(countChars(chapter.content)) })}</span>
                 </div>
               ))}
               {chapters.length > IMPORT_PREVIEW_LIMIT ? (

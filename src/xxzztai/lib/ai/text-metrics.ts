@@ -85,7 +85,7 @@ function compact(text: string): string {
   return text.replace(/\s+/g, "");
 }
 
-/** 只留汉字/字母/数字：标点、引号、空白都不算字，才能和 word_count 口径对齐。 */
+/** 只留汉字/字母/数字：对话占比与感知密度的分母用「纯文字」，标点不参与。 */
 function visible(text: string): string {
   return text.replace(/[^\u4e00-\u9fa5A-Za-z0-9]/g, "");
 }
@@ -185,7 +185,9 @@ function sensoryDensity(text: string, charCount: number): number {
 export function analyzeChapterText(content: string): ChapterTextMetrics {
   const text = plainChapterText(content);
   const chars = visible(text);
-  const charCount = chars.length;
+  // 与界面字数同口径（含标点）：这个数字会直接出现在「本章体量偏短」的提示里，
+  // 两边差 8% 时作者只会以为面板算错了。
+  const charCount = Array.from(compact(text)).length;
   const sentences = splitSentences(text);
   const paragraphs = splitParagraphs(text);
   const lengths = sentences.map((item) => item.length);
@@ -195,7 +197,7 @@ export function analyzeChapterText(content: string): ChapterTextMetrics {
     sentenceLenStd: round(std(lengths)),
     avgParagraphLen: round(mean(paragraphs.map((item) => item.length))),
     repeatedPhraseRatio: repeatedPhraseRatio(text),
-    sensoryDensity: sensoryDensity(chars, charCount),
+    sensoryDensity: sensoryDensity(chars, chars.length),
     charCount,
     sentenceCount: sentences.length,
     paragraphCount: paragraphs.length,

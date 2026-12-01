@@ -4,7 +4,7 @@ import { harnessRouteOf } from "./harness-bridge";
 export const THINKING_EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
 export type ThinkingLevel = "default" | "off" | ThinkingEffort;
 export const THINKING_OPTIONS: {value: ThinkingLevel; label: string}[] = [
-  {value:"default",label:"默认"}, {value:"off",label:"关闭"}, {value:"minimal",label:"极简"},
+  {value:"default",label:"默认"}, {value:"off",label:"不启用"}, {value:"minimal",label:"极简"},
   {value:"low",label:"轻量"}, {value:"medium",label:"标准"}, {value:"high",label:"深入"},
   {value:"xhigh",label:"更深入"}, {value:"max",label:"尽力"}, {value:"ultra",label:"极致"},
 ];

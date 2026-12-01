@@ -25,8 +25,8 @@ import { AiTextField, TagsInput, stripChapterNumber, unwrapEntity, useErrorToast
 import { apiDelete, apiPatch, apiPost, notifyDataChanged, useApi } from "@/lib/client/api";
 import { toItems } from "@/lib/editor/normalize";
 import { stateBeforeChapter } from "@/lib/ai/chapter-state";
-import type { Character, CharacterRelation, CognitionCertainty, CognitionEntry, MemoryEntry, MemoryKind, MemoryStatus, RelationshipDebt, RelationshipDebtKind, RelationshipDebtStatus, SpeechProfile, StoryArchive } from "@/lib/types";
-import { CHARACTER_ROLE_LABEL, COGNITION_CERTAINTY_LABEL, MEMORY_KIND_LABEL, MEMORY_STATUS_LABEL, RELATIONSHIP_DEBT_KIND_LABEL, RELATIONSHIP_DEBT_STATUS_LABEL } from "@/lib/types";
+import type { Character, CharacterRelation, CharacterStatus, CognitionCertainty, CognitionEntry, MemoryEntry, MemoryKind, MemoryStatus, RelationshipDebt, RelationshipDebtKind, RelationshipDebtStatus, SpeechProfile, StoryArchive } from "@/lib/types";
+import { CHARACTER_ROLE_LABEL, CHARACTER_STATUS_LABEL, COGNITION_CERTAINTY_LABEL, MEMORY_KIND_LABEL, MEMORY_STATUS_LABEL, RELATIONSHIP_DEBT_KIND_LABEL, RELATIONSHIP_DEBT_STATUS_LABEL } from "@/lib/types";
 import { RelationsEditor } from "./RelationsEditor";
 import { SpeechBackfillDialog } from "./SpeechBackfillDialog";
 import { useT } from "@/lib/i18n";
@@ -40,12 +40,16 @@ interface CharacterDraft {
   identity: string;
   appearance: string;
   personality: string;
+  /** 行为红线：界面上是一行一条的文本，保存时拆成 string[] */
+  redLines: string;
   goals: string;
   secrets: string;
   arc: string;
   speechStyle: string;
   speechProfile: SpeechProfile;
   currentState: string;
+  status: CharacterStatus;
+  location: string;
   selfNarrative: string;
   fear: string;
   obsession: string;
@@ -73,12 +77,15 @@ function emptyDraft(): CharacterDraft {
     identity: "",
     appearance: "",
     personality: "",
+    redLines: "",
     goals: "",
     secrets: "",
     arc: "",
     speechStyle: "",
     speechProfile: { catchphrases: [], forbidden: [] },
     currentState: "",
+    status: "active",
+    location: "",
     selfNarrative: "",
     fear: "",
     obsession: "",
@@ -107,6 +114,7 @@ function toDraft(character: Character): CharacterDraft {
     identity: character.identity,
     appearance: character.appearance,
     personality: character.personality,
+    redLines: (character.redLines ?? []).join("\n"),
     goals: character.goals,
     secrets: character.secrets,
     arc: character.arc,
@@ -118,6 +126,8 @@ function toDraft(character: Character): CharacterDraft {
       signatureAction: character.speechProfile?.signatureAction,
     },
     currentState: character.currentState,
+    status: character.status ?? "active",
+    location: character.location ?? "",
     selfNarrative: character.selfNarrative,
     fear: character.fear,
     obsession: character.obsession,
@@ -283,7 +293,7 @@ function MemoryEditor({ entries, onChange }: { entries: MemoryEntry[]; onChange:
               label={null}
               value={String(entry.weight)}
               onChange={(event) => update(entry.id, { weight: Number(event.target.value) })}
-              options={MEMORY_WEIGHT_OPTIONS}
+              options={MEMORY_WEIGHT_OPTIONS.map((option) => ({ ...option, label: tr(option.label) }))}
             />
             <Select
               label={null}
@@ -366,7 +376,7 @@ function DebtEditor({ entries, onChange }: { entries: RelationshipDebt[]; onChan
                 label={null}
                 value={String(entry.weight)}
                 onChange={(event) => update(entry.id, { weight: Number(event.target.value) })}
-                options={MEMORY_WEIGHT_OPTIONS}
+                options={MEMORY_WEIGHT_OPTIONS.map((option) => ({ ...option, label: tr(option.label) }))}
               />
             </div>
             <div className="w-20 shrink-0">
@@ -496,7 +506,12 @@ export function CharacterEditor({
     }
     setSaving(true);
     try {
-      const payload = { ...draft, name };
+      const payload = {
+        ...draft,
+        name,
+        // 红线在界面里按行编辑，落库是字符串数组；空行不占位。
+        redLines: draft.redLines.split("\n").map((line) => line.trim()).filter(Boolean),
+      };
       const saved = savedId
         ? await apiPatch<Character>(`/api/characters/${savedId}`, {...payload,expectedUpdatedAt:baseStampRef.current})
         : await apiPost<Character>(`/api/characters`, { novelId, ...payload });
@@ -566,7 +581,7 @@ export function CharacterEditor({
   const body = (
     <>
       <CardEditorDocument key={`${open}:${savedId??"new"}`}>
-        <CardEditorHero kind="角色" value={draft.name} onChange={value=>update("name",value)} subtitle={subtitle || tr("人物的身份与故事，由你定义。")} actions={<Button variant="ghost" size="sm" className="font-semibold text-[#315b80] hover:bg-[#315b80]/[0.07] hover:text-[#20496e] dark:text-[#9dc4e7] dark:hover:bg-[#9dc4e7]/10 dark:hover:text-[#c1dbee]" icon={<Sparkles className="size-3.5"/>} onClick={openAssistant}>{tr("AI 助手")}</Button>}/>
+        <CardEditorHero kind="角色" value={draft.name} onChange={value=>update("name",value)} subtitle={subtitle || tr("人物的身份与故事，由你定义。")} actions={<Button variant="ghost" size="sm" className="font-semibold text-accent hover:bg-accent/[0.07] hover:text-accent-hover dark:text-accent dark:hover:bg-accent/10 dark:hover:text-accent-hover" icon={<Sparkles className="size-3.5"/>} onClick={openAssistant}>{tr("AI 助手")}</Button>}/>
         <ModelKeyHint />
 
         <EditorSection title="基本信息" hint={tr("先定称呼与身份，AI 写作时会按这个口径称呼角色。")}>
@@ -666,6 +681,17 @@ export function CharacterEditor({
             onChange={(value) => update("personality", value)}
             rows={3}
             placeholder="他遇到压力时的第一反应是什么"
+          />
+          <AiTextField
+            ai={false}
+            label="行为红线"
+            field="角色行为红线"
+            feature="character-card"
+            novelId={novelId}
+            value={draft.redLines}
+            onChange={(value) => update("redLines", value)}
+            rows={3}
+            placeholder="绝对不会做的事，一行一条；审校会逐条对照，越线按人设崩坏算"
           />
           <AiTextField
             ai={false}
@@ -820,6 +846,23 @@ export function CharacterEditor({
             rows={2}
             placeholder="位置 / 伤势 / 心态 / 手上的东西"
           />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Select
+              label={tr("角色状态")}
+              value={draft.status}
+              onChange={(event) => update("status", event.target.value as CharacterStatus)}
+              options={Object.entries(CHARACTER_STATUS_LABEL).map(([value, label]) => ({ value, label: tr(label) }))}
+            />
+            <Input
+              label={tr("当前位置")}
+              value={draft.location}
+              placeholder={tr("如：雾港码头、城西客栈")}
+              onChange={(event) => update("location", event.target.value)}
+            />
+          </div>
+          <p className="text-[11px] leading-4 text-ink-3">
+            {tr("已死亡的角色进不了推演：不会再提议、不会被事件写成在场；失踪者仍可行动，但必须解释如何出现在场景里。")}
+          </p>
         </EditorSection>
 
         <EditorSection title="关系与关系债" hint={tr("关系影响称呼、态度与站队；关系债是承诺、亏欠、秘密、恩情与怨恨——推演时它们会滚利息，要么被兑现，要么被加码。")}>

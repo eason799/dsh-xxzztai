@@ -10,6 +10,7 @@ import { usePathname } from "next/navigation";
 import { novelBackTarget } from "@/lib/app-nav";
 import { GITHUB_URL } from "@/components/landing/constants";
 import {
+  BarChart3,
   ChevronLeft,
   CodeXml,
   LayoutDashboard,
@@ -28,10 +29,11 @@ import { IconButton, Tooltip } from "@/components/ui/kit";
 import { useT } from "@/lib/i18n";
 import { LinkPendingIcon } from "@/components/ui/LinkPendingIcon";
 
-export type AppShellActive = "library" | "overview" | "outline" | "bible" | "archives" | "editor" | "settings";
+export type AppShellActive = "library" | "stats" | "overview" | "outline" | "bible" | "archives" | "editor" | "settings";
 
 const RAIL_ITEMS = [
   { key: "library", href: "/library", label: "书架", icon: Library },
+  { key: "stats", href: "/stats", label: "统计", icon: BarChart3 },
   { key: "settings", href: "/settings", label: "设置", icon: Settings },
 ] as const;
 

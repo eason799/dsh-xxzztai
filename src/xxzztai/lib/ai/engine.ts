@@ -18,6 +18,7 @@ import type {
   AiFeature,
   AiStreamEvent,
   AiTaskRequest,
+  AiLogStatus,
   AiUsage,
   Character,
   ChatMessage,
@@ -30,15 +31,20 @@ import type {
 } from "@/lib/types";
 import {
   AXIOM_KIND_LABEL,
+  CHARACTER_STATUS_LABEL,
   COGNITION_CERTAINTY_LABEL,
   EMERGENCE_DRIVER_LABEL,
   EMERGENCE_REACTION_LABEL,
+  HOOK_KINDS,
   MEMORY_STATUS_LABEL,
   RELATIONSHIP_DEBT_KIND_LABEL,
   RELATIONSHIP_DEBT_STATUS_LABEL,
   type CognitionCertainty,
+  type ChapterHook,
+  type HookKind,
 } from "@/lib/types";
 import { historyLimitsFor, trimChatHistory } from "@/lib/ai/history";
+import { isChapterWindowActive } from "@/lib/ai/chapter-window";
 import {
   addAiLog,
   addMessage,
@@ -46,10 +52,14 @@ import {
   createEmergenceRun,
   getBlueprint,
   getChapter,
+  chapterOrderIndexMap,
   getChatSession,
   getNovel,
   getSettings,
   listAxioms,
+  listArchives,
+  listSettingAssertions,
+  listItemLedger,
   listCharacters,
   listEmergenceEvents,
   listEmergenceRuns,
@@ -87,16 +97,22 @@ import {
 import {
   ARCHIVE_ANCHOR_RULES,
   ARCHIVE_TRUNCATED_MESSAGE,
+  KNOWLEDGE_LEDGER_RULES,
   MANUAL_ARCHIVE_RULES,
+  archiveExcerpt,
   archiveLengthRules,
   archiveOutputBudget,
   manualArchiveBlock,
   mergeManualArchive,
   validateArchiveAnchors,
+  validateKnowledgeEvidence,
   type ArchivePayload,
 } from "@/lib/ai/archive-extract";
+import { checkKnowledgeBoundary, projectKnowledgeLedger } from "@/lib/ai/knowledge-ledger";
+import { checkAssertionsAgainstArchive } from "@/lib/ai/setting-assertions";
+import { checkItemReacquisition, projectHeldItems } from "@/lib/ai/item-ledger";
 import { ApiError } from "@/lib/api-utils";
-import { estimateTokens, countWords, uid } from "@/lib/ui/cn";
+import { estimateTokens, countChars, uid } from "@/lib/ui/cn";
 import { markStateQuality } from "@/lib/ai/state-quality";
 import { appendTaskConstraint, resolveTaskAuthorText } from "@/lib/ai/assist-brief";
 import { assembleContext, isAiVisibleAtChapter, type AssembledContext } from "@/lib/ai/context";
@@ -109,6 +125,7 @@ import {
   resolvePreset,
   tailText,
   textToHtml,
+  withLanguageDirective,
 } from "@/lib/ai/prompts";
 import { buildCodexUserPrompt, CODEX_SYSTEM, formatCodexCatalog, type CodexItem, type CodexTurn } from "@/lib/ai/codex";
 import {
@@ -360,7 +377,7 @@ export async function* runChatStream(params: ChatRunParams): AsyncGenerator<AiSt
     if (mode === "collaborate") {
       // 多智能体协作：策划先出方案（chat 模型），写作再落正文（prose 模型）
       const planTarget = resolveTarget("chat");
-      const planSystem = `${agentPreamble("blueprint", getSettings())}\n\n你是协作小组的策划。基于作品上下文与作者需求，写出一份简明的写作方案（${feature}）：目标、情绪走向、3–5 个关键节拍、要出现/避免的细节。不超过 400 字，不要写正文。`;
+      const planSystem = withLanguageDirective(`${agentPreamble("blueprint", getSettings())}\n\n你是协作小组的策划。基于作品上下文与作者需求，写出一份简明的写作方案（${feature}）：目标、情绪走向、3–5 个关键节拍、要出现/避免的细节。不超过 400 字，不要写正文。`, params.locale ?? "zh");
       const planUser = `【上下文】\n${buildContextBlock(context)}\n\n【作者需求】\n${params.message}${params.selection ? `\n\n【选中片段】\n${params.selection}` : ""}`;
       const planResult = await collectCompletion(planTarget, [{ role: "system", content: planSystem }, { role: "user", content: planUser }], params.signal, 700);
       const plan = planResult.text;
@@ -368,7 +385,7 @@ export async function* runChatStream(params: ChatRunParams): AsyncGenerator<AiSt
 
       const writeTarget = resolveTarget("prose");
       target = writeTarget;
-      const writeSystem = `${agentPreamble("writer", getSettings())}\n\n按策划方案直接产出最终答复。若作者要的是正文，只输出正文，不要解释；若作者要的是建议，给出具体可执行的方案。`;
+      const writeSystem = withLanguageDirective(`${agentPreamble("writer", getSettings())}\n\n按策划方案直接产出最终答复。若作者要的是正文，只输出正文，不要解释；若作者要的是建议，给出具体可执行的方案。`, params.locale ?? "zh");
       const writeUser = `【作者需求】\n${params.message}\n\n【写作方案】\n${plan}\n\n【上下文】\n${buildContextBlock(context)}`;
       const writeMessages: AiMessage[] = [
         { role: "system", content: writeSystem },
@@ -449,7 +466,9 @@ export async function* runChatStream(params: ChatRunParams): AsyncGenerator<AiSt
         provider: target?.provider.name ?? "",
         model: target?.model ?? "",
         promptTokens,
-        completionTokens: estimateTokens(accumulated),
+        completionTokens: completionTokens || estimateTokens(accumulated),
+        cachedInputTokens: cacheUsage.cachedInputTokens,
+        cacheReportedInputTokens: cacheUsage.cacheReportedInputTokens,
         latencyMs: Date.now() - startedAt,
         status: "error",
         error: message,
@@ -488,14 +507,18 @@ function handleChunk(chunk: ProviderChunk, onText: (text: string) => void): AiSt
   }
 }
 
-function errorMessage(error: unknown): string {
+/**
+ * 错误转成可展示的文案。
+ *
+ * ProviderError / ApiError 的消息是给作者看的业务提示，原样返回；
+ * 其它异常（SQLite 原文、ENOENT 带绝对路径、内部英文断言）不能直接进界面，
+ * 既会泄漏本机信息，也会让英文界面出现未翻译的内部文案。
+ */
+export function errorMessage(error: unknown): string {
   if (error instanceof ProviderError) return error.message;
   if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) {
-    if (error.name === "AbortError") return "已取消";
-    return error.message;
-  }
-  return "未知错误";
+  if (error instanceof Error && error.name === "AbortError") return "已取消";
+  return "服务器内部错误，请稍后重试";
 }
 
 function errorCode(error: unknown): string {
@@ -514,6 +537,8 @@ export interface CodexRunParams {
   draft?: CodexItem[];
   /** 当前章节正文节选（可选，建议 ≤2000 字）；传空则提示词里不带正文段。 */
   contextText?: string;
+  /** 界面语言：决定系统提示词的语言指令用中文还是英文 */
+  locale?: "zh" | "en";
   signal?: AbortSignal;
 }
 
@@ -547,7 +572,7 @@ export async function* runCodexStream(params: CodexRunParams): AsyncGenerator<Ai
       contextText: params.contextText,
     });
     const messages: AiMessage[] = [
-      { role: "system", content: CODEX_SYSTEM },
+      { role: "system", content: withLanguageDirective(CODEX_SYSTEM, params.locale ?? "zh") },
       { role: "user", content: userContent },
     ];
     promptTokens = contextTokens(messages);
@@ -651,6 +676,11 @@ export async function* runTaskStream(params: TaskRunParams): AsyncGenerator<AiSt
   const startedAt = Date.now();
   let target: ResolvedTarget | null = null;
   let accumulated = "";
+  // 失败路径也要把已经烧掉的用量记进 ai_logs：拿不到就记 0，别让失败调用凭空免费。
+  let promptTokens = 0;
+  let completionTokens = 0;
+  let cachedInputTokens: number | undefined;
+  let cacheReportedInputTokens: number | undefined;
 
   try {
     const feature = params.feature;
@@ -707,7 +737,7 @@ export async function* runTaskStream(params: TaskRunParams): AsyncGenerator<AiSt
       { role: "system", content: preset.systemPrompt },
       { role: "user", content: finalUser },
     ];
-    const promptTokens = contextTokens(messages);
+    promptTokens = contextTokens(messages);
     const reported:UsageBox = { prompt: 0, completion: 0 };
 
     for await (const chunk of streamCompletion({
@@ -726,6 +756,9 @@ export async function* runTaskStream(params: TaskRunParams): AsyncGenerator<AiSt
     }
 
     const usage = settleUsage(promptTokens, estimateTokens(accumulated), reported, Date.now() - startedAt);
+    completionTokens = usage.completionTokens;
+    cachedInputTokens = usage.cachedInputTokens;
+    cacheReportedInputTokens = usage.cacheReportedInputTokens;
     const action = proseAction(feature, accumulated, params.selection);
     if (action) yield { type: "action", action };
     addAiLog({
@@ -752,6 +785,10 @@ export async function* runTaskStream(params: TaskRunParams): AsyncGenerator<AiSt
       feature: params.feature,
       provider: target?.provider.name ?? "",
       model: target?.model ?? "",
+      promptTokens,
+      completionTokens: completionTokens || estimateTokens(accumulated),
+      cachedInputTokens,
+      cacheReportedInputTokens,
       latencyMs: Date.now() - startedAt,
       status: "error",
       error: errorMessage(error),
@@ -772,6 +809,8 @@ function getBlueprintGoal(chapterId: string): string {
 export interface ArchiveExtractParams {
   novelId: string;
   chapterId: string;
+  /** 界面语言：决定预设体与语言指令用中文还是英文 */
+  locale?: "zh" | "en";
   signal?: AbortSignal;
 }
 
@@ -797,6 +836,8 @@ function normalizeArchive(raw: unknown, fallbackSummary: string): {
   ledger: StoryArchive["ledger"];
   timeline: StoryArchive["timeline"];
   foreshadows: StoryArchive["foreshadows"];
+  knowledge: NonNullable<StoryArchive["knowledge"]>;
+  knowledgeUse: NonNullable<StoryArchive["knowledgeUse"]>;
   conflicts: StoryArchive["conflicts"];
 } {
   const record = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
@@ -832,7 +873,36 @@ function normalizeArchive(raw: unknown, fallbackSummary: string): {
         .slice(0, 10)
         .map((item) => ({ topic: str(item.topic), detail: str(item.detail), status: "pending" as const }))
     : [];
-  return { chapterSummary, characterStates, settingStates, ledger, timeline, foreshadows, conflicts };
+  // 认知账本：动作只认四个闭集值，别的（模型自造的词）一律丢弃，
+  // 否则「action: 猜到」这种条目会静默进库，投影时既不生效也不报错。
+  const actions = ["learn", "mislearn", "forget", "correct"] as const;
+  const knowledge = sanitizeStringList(record.knowledge, (item) => ({
+    name: str(item.name),
+    key: str(item.key),
+    action: str(item.action),
+    statement: str(item.statement),
+    belief: str(item.belief),
+    quote: str(item.quote),
+  }))
+    .map((item) => ({
+      name: item.name ?? "",
+      key: item.key ?? "",
+      statement: item.statement ?? "",
+      belief: item.belief ?? "",
+      quote: item.quote ?? "",
+      action: (actions.find((action) => action === item.action) ?? "learn"),
+    }))
+    .filter((item) => item.name.trim() !== "" && item.key.trim() !== "")
+    .slice(0, 20);
+  const knowledgeUse = sanitizeStringList(record.knowledgeUse, (item) => ({
+    name: str(item.name),
+    key: str(item.key),
+    quote: str(item.quote),
+  }))
+    .map((item) => ({ name: item.name ?? "", key: item.key ?? "", quote: item.quote ?? "" }))
+    .filter((item) => item.quote.trim() !== "")
+    .slice(0, 20);
+  return { chapterSummary, characterStates, settingStates, ledger, timeline, foreshadows, knowledge, knowledgeUse, conflicts };
 }
 
 export async function* runArchiveExtract(params: ArchiveExtractParams): AsyncGenerator<AiStreamEvent> {
@@ -888,7 +958,7 @@ export async function* runArchiveExtract(params: ArchiveExtractParams): AsyncGen
     yield { type: "delta", text: accumulated };
   } else {
     const presets = listPresets(params.novelId);
-    const preset = resolvePreset("archive-extract", presets);
+    const preset = resolvePreset("archive-extract", presets, undefined, params.locale);
     const config = mergeContextConfig({ includeChapterBlueprint: true, includeArchives: true });
     const context = assembleContext({
       novelId: params.novelId,
@@ -903,13 +973,14 @@ export async function* runArchiveExtract(params: ArchiveExtractParams): AsyncGen
         preset.systemPrompt,
         archiveLengthRules(attempt > 0),
         ARCHIVE_ANCHOR_RULES,
+        KNOWLEDGE_LEDGER_RULES,
         manual ? MANUAL_ARCHIVE_RULES : "",
         "只输出 JSON，不要输出 Markdown 代码块以外的任何文字。",
       ].filter(Boolean).join("\n\n");
       const user = [
         `【已有事实】\n${context.text}`,
         manual ? manualArchiveBlock(manual) : "",
-        `【本章正文】\n${plain.slice(0, 12000)}`,
+        `【本章正文】\n${archiveExcerpt(plain)}`,
       ].filter(Boolean).join("\n\n");
       const messages: AiMessage[] = [
         { role: "system", content: system },
@@ -960,10 +1031,74 @@ export async function* runArchiveExtract(params: ArchiveExtractParams): AsyncGen
   // 锚句校验（F3）：提取结果里的【原文：…】逐字核对正文，失败的剥掉标记并落冲突
   // 交作者裁决；校验通过则保留锚句，供档案过期后的体检复验（QUOTE_NOT_FOUND）。
   payload = validateArchiveAnchors(payload, plain);
+
+  // 认知账本（v0.19）：先逐字校验 knowledge 的引文（找不到的只清引文、不丢命题），
+  // 再拿「第 1..N-1 章」的投影核对本章 knowledgeUse——角色开天眼在这里被硬判，不经过模型。
+  // 命中写成 pending 冲突，复用现有体检的 CONFLICT_PENDING 与档案面板，不新增体检 code。
+  const knowledgeCheck = validateKnowledgeEvidence(payload, plain);
+  payload = knowledgeCheck.payload;
+  const chapterIndex = chapterOrderIndexMap(params.novelId);
+  const ledgerBefore = projectKnowledgeLedger({
+    archives: listArchives(params.novelId),
+    chapterIndexById: chapterIndex,
+    // 序号解析不到（章节不在树里）时退回「全部档案」，宁可多放几条已知，也不把全书当他未知
+    beforeChapterIndex: chapterIndex.get(chapter.id) ?? Number.MAX_SAFE_INTEGER,
+  });
+  const boundary = checkKnowledgeBoundary(plain, payload.knowledgeUse ?? [], ledgerBefore, payload.knowledge ?? []);
+  let boundaryConflicts = 0;
+  if (boundary.findings.length) {
+    const extra: ArchivePayload["conflicts"] = boundary.findings.slice(0, 10).map((finding) => ({
+      topic: finding.kind === "unlearned"
+        ? `知情权越界：${finding.name} 未获知「${finding.key}」`
+        : `误信未纠正：${finding.name} 仍误信「${finding.key}」`,
+      detail: `${finding.reason}\n正文原句：「${finding.quote}」\n处理建议：要么在前面补一场他真正获知这件事的戏（并同步重抽那一章档案），要么把这句改成他此刻该有的认知。`,
+      status: "pending" as const,
+    }));
+    boundaryConflicts = extra.length;
+    payload = { ...payload, conflicts: [...payload.conflicts, ...extra].slice(0, 20) };
+  }
+
   if (manual) {
     const merged = mergeManualArchive(manual, payload);
     payload = merged.payload;
-    newConflicts = merged.newConflicts;
+    newConflicts = merged.newConflicts + boundaryConflicts;
+  } else {
+    newConflicts = boundaryConflicts;
+  }
+
+  // 设定断言对账（v0.21）：作者钦定的「某主体在某属性上是什么」，和这一章档案抽出来的状态
+  // 摆在一起看。只覆盖能映射的两类（角色状态 / 地点状态），不一致写成待确认冲突交作者裁决——
+  // 档案状态是模型抽的，给它拦截定稿的权力等于让抽取质量决定成败。
+  {
+    const mismatches = checkAssertionsAgainstArchive(listSettingAssertions(params.novelId), payload);
+    if (mismatches.length) {
+      const extra: ArchivePayload["conflicts"] = mismatches.slice(0, 10).map((item) => ({
+        topic: item.topic,
+        detail: item.detail,
+        status: "pending" as const,
+      }));
+      payload = { ...payload, conflicts: [...payload.conflicts, ...extra].slice(0, 20) };
+      newConflicts += extra.length;
+    }
+  }
+
+  // 物品重复获得（v0.22）：账本投影出「本章之前谁手里有什么」，再看正文有没有把
+  // 已持有的东西又写成刚得到。触发词是闭集，改写与近义会漏；报出来的只是待确认，
+  // 不拦定稿——作者最清楚这一句是「同一把剑」还是「另一把同名剑」。
+  {
+    const orderOf = chapterOrderIndexMap(params.novelId);
+    const chapterIndex = orderOf.get(chapter.id) ?? null;
+    const held = projectHeldItems(listItemLedger(params.novelId), orderOf, chapterIndex);
+    const hits = checkItemReacquisition(plain, held, { limit: 10 });
+    if (hits.length) {
+      const extra: ArchivePayload["conflicts"] = hits.map((item) => ({
+        topic: item.topic,
+        detail: `${item.detail}（原文「${item.quote}」）`,
+        status: "pending" as const,
+      }));
+      payload = { ...payload, conflicts: [...payload.conflicts, ...extra].slice(0, 20) };
+      newConflicts += extra.length;
+    }
   }
 
   // 状态行质量闸：占位式（在场/被牵动）与抄自角色卡全书终态的行标成 weak，
@@ -987,6 +1122,8 @@ export async function* runArchiveExtract(params: ArchiveExtractParams): AsyncGen
     ledger: payload.ledger,
     timeline: payload.timeline,
     foreshadows: payload.foreshadows,
+    knowledge: payload.knowledge ?? [],
+    knowledgeUse: payload.knowledgeUse ?? [],
     conflicts: payload.conflicts,
     status: "fresh",
     sourceWordCount: chapter.wordCount,
@@ -1057,7 +1194,7 @@ export async function* runChapterSync(params: ChapterSyncParams): AsyncGenerator
     const chapter = getChapter(params.chapterId);
     if (!chapter || chapter.novelId !== params.novelId) throw new ApiError("章节不属于该作品", 400);
     const plain = htmlToText(chapter.content).trim();
-    const words = countWords(plain);
+    const words = countChars(plain);
     if (words < 200) throw new ApiError("正文不足 200 字，先写满再校准章纲", 400);
 
     target = resolveTarget("chat");
@@ -1115,10 +1252,30 @@ export async function* runChapterSync(params: ChapterSyncParams): AsyncGenerator
     const rawTarget = Number(parsed.targetWords);
     const targetWords = Number.isFinite(rawTarget) && rawTarget > 0 ? Math.min(20000, Math.round(rawTarget / 100) * 100) : words;
 
+    // 结尾钩子也要按正文回写：正文跑偏之后，章纲留着旧钩子就成了「假数据」，
+    // 下一次写作会照着那个已经不存在的结尾去接，越接越偏。
+    const hooks: ChapterHook[] = (Array.isArray(parsed.hooks) ? parsed.hooks : [])
+      .flatMap((item): ChapterHook[] => {
+        if (typeof item === "string") {
+          const text = item.trim();
+          return text ? [{ kind: "", text: text.slice(0, 80) }] : [];
+        }
+        if (!item || typeof item !== "object") return [];
+        const record = item as { kind?: unknown; text?: unknown };
+        const text = typeof record.text === "string" ? record.text.trim() : "";
+        if (!text) return [];
+        const kind = typeof record.kind === "string" && (HOOK_KINDS as string[]).includes(record.kind)
+          ? (record.kind as HookKind)
+          : "";
+        return [{ kind, text: text.slice(0, 80) }];
+      })
+      .slice(0, 3);
+
     const updated = updateChapter(chapter.id, { summary: summary || chapter.summary });
-    const bpPatch: { goal?: string; targetWords?: number } = {};
+    const bpPatch: { goal?: string; targetWords?: number; hooks?: ChapterHook[] } = {};
     if (goal) bpPatch.goal = goal;
     if (targetWords > 0) bpPatch.targetWords = targetWords;
+    if (hooks.length > 0) bpPatch.hooks = hooks;
     if (Object.keys(bpPatch).length > 0) saveBlueprint(chapter.id, bpPatch);
 
     const usage = settleUsage(promptTokens, estimateTokens(accumulated), reported, Date.now() - startedAt);
@@ -1139,7 +1296,10 @@ export async function* runChapterSync(params: ChapterSyncParams): AsyncGenerator
     });
     recordAiTokens(usage.totalTokens);
 
-    yield { type: "stage", label: `已按正文更新摘要：${(updated.summary || "").slice(0, 40)}` };
+    yield {
+      type: "stage",
+      label: `已按正文更新摘要${hooks.length > 0 ? "与结尾钩子" : ""}：${(updated.summary || "").slice(0, 40)}`,
+    };
     yield { type: "done", usage };
   } catch (error) {
     yield { type: "error", message: errorMessage(error), code: errorCode(error) };
@@ -1475,6 +1635,8 @@ export interface EmergenceRunParams {
   agentIds?: string[];
   /** 从这个正典事件节点重新推演：只用该事件及之前的事实做初始条件 */
   fromEventId?: ID | null;
+  /** 界面语言：决定预设体与语言指令用中文还是英文 */
+  locale?: "zh" | "en";
   signal?: AbortSignal;
 }
 
@@ -1545,16 +1707,18 @@ function formatCognition(novelId: ID): string {
 }
 
 /** 单个角色的提议底牌：只给他自己知道的那一份。 */
-function formatAgentCard(character: Character, roster: Character[], prior?: EmergenceProposal): string {
+function formatAgentCard(character: Character, roster: Character[], prior?: EmergenceProposal, chapterIndex: number | null = null): string {
+  // 认知/记忆/债都有章号窗：写第 N 章的提议时，角色不该记得第 20 章才知道的事，
+  // 也不该背着第 20 章才欠下的债。与 context.ts 的角色装配口径保持一致。
   const cognition = COGNITION_ORDER
     .map((certainty) => {
-      const items = character.cognition.filter((entry) => entry.certainty === certainty);
+      const items = character.cognition.filter((entry) => entry.certainty === certainty && isChapterWindowActive(entry, chapterIndex));
       if (!items.length) return "";
       return `${COGNITION_CERTAINTY_LABEL[certainty]}：${items.map((entry) => `${entry.topic}——${entry.content}`).join("；")}`;
     })
     .filter(Boolean)
     .join("；");
-  const memories = character.memories.filter((entry) => entry.weight >= 3);
+  const memories = character.memories.filter((entry) => entry.weight >= 3 && isChapterWindowActive(entry, chapterIndex));
   // 关系只写这个角色自己的视角，不写对方怎么看他——那属于对方的认知。
   const relations = character.relations
     .map((relation) => {
@@ -1565,6 +1729,7 @@ function formatAgentCard(character: Character, roster: Character[], prior?: Emer
     })
     .filter(Boolean);
   const debts = character.debts
+    .filter((debt) => debt.status !== "settled" && isChapterWindowActive(debt, chapterIndex))
     .slice()
     .sort((left, right) => right.weight - left.weight)
     .slice(0, 8)
@@ -1574,6 +1739,9 @@ function formatAgentCard(character: Character, roster: Character[], prior?: Emer
     character.aliases.length ? `别名：${character.aliases.join("、")}` : "",
     `身份：${character.identity || "（未登记）"}`,
     `当前处境：${character.currentState || "（未登记）"}`,
+    // 时空锚点：事件发生在哪儿、这个人此刻在哪儿，是「死了又出席」的第一道闸。
+    character.status !== "active" ? `状态：${CHARACTER_STATUS_LABEL[character.status]}（不能凭空出现在场景里，要写到场必须写明怎么来的）` : "",
+    character.location ? `当前位置：${character.location}` : "",
     character.personality ? `性格与行事逻辑：${character.personality}` : "",
     character.goals ? `当前目标（可随事件调整）：${character.goals}` : "",
     character.obsession ? `核心执念（硬约束：不能无声违背，只能为它付代价）：${character.obsession}` : "",
@@ -1599,9 +1767,12 @@ const AGENT_ROLE_RANK: Record<string, number> = {
 };
 
 /** 本轮让哪些角色独立提议：主角优先、其次反派与配角；最多 4 人，控制调用成本。 */
-function pickAgents(characters: Character[], limit: number): Character[] {
+function pickAgents(characters: Character[], limit: number, chapterIndex: number | null = null): Character[] {
   return characters
-    .filter((character) => character.aiVisible)
+    // 未登场（revealAtChapter 还没到）的角色不能提前提议——那会剧透作者自己都没写出来的事。
+    .filter((character) => isAiVisibleAtChapter(character, chapterIndex))
+    // 已死亡的角色不能提议、不能被事件「拉起来干活」；留在候选里只会写出吃书场景。
+    .filter((character) => character.status !== "dead")
     .slice()
     .sort((a, b) => {
       if (Number(b.pinned) !== Number(a.pinned)) return Number(b.pinned) - Number(a.pinned);
@@ -1615,7 +1786,7 @@ function pickAgents(characters: Character[], limit: number): Character[] {
 /** 离线演示：根据公理与角色拼一组候选推演，保证无 API Key 也能体验完整裁决流 */
 function buildDemoCandidates(novelId: ID, catalyst: string): Record<string, unknown> {
   const axioms = listAxioms(novelId);
-  const characters = listCharacters(novelId).slice(0, 3);
+  const characters = pickAgents(listCharacters(novelId), 3);
   const gravities = axioms.filter((axiom) => axiom.kind === "gravity");
   const edges = axioms.filter((axiom) => axiom.precision === "edge");
   const nameOf = (index: number): string => characters[index]?.name ?? "主角";
@@ -1694,7 +1865,9 @@ function buildDemoProposals(novelId: ID): EmergenceProposal[] {
 export async function* runEmergenceStream(params: EmergenceRunParams): AsyncGenerator<AiStreamEvent> {
   const startedAt = Date.now();
   const target = resolveTarget("chat");
-  yield { type: "meta", runId: uid("run"), feature: "emergence", provider: target.provider.name, model: target.model };
+  // meta.runId 与最终落库的 run.id 用同一个值：按 runId 关联日志 / 追踪时才不会断。
+  const runId = uid("emrun");
+  yield { type: "meta", runId, feature: "emergence", provider: target.provider.name, model: target.model };
 
   const novel = getNovel(params.novelId);
   if (!novel) throw new ApiError("作品不存在", 404);
@@ -1731,22 +1904,44 @@ export async function* runEmergenceStream(params: EmergenceRunParams): AsyncGene
     config,
   });
   // 逐角色提议时，公开事实里不能再出现其他角色的隐性层与认知。
+  // 只关 includeCharacters 不够：L0 硬契约（关系债，含共同秘密/仇恨）与「翻旧账」
+  // （角色的重记忆）仍会按全量角色生成，于是 A 能看到 B 的私事。publicFactsOnly
+  // 把这两段也收窄到公开条目，信息不对称才真的成立。
   const publicContext = assembleContext({
     novelId: params.novelId,
     chapterId: chapter?.id ?? null,
-    config: mergeContextConfig({ ...config, includeCharacters: false, includeAxioms: false }),
+    config: mergeContextConfig({
+      ...config,
+      includeCharacters: false,
+      includeAxioms: false,
+      includeWorldSnapshot: false,
+      publicFactsOnly: true,
+    }),
   });
 
   const characters = listCharacters(params.novelId);
   const knownNames = new Set(characters.map((character) => character.name));
+  // 角色底牌按章号窗过滤：还没获知的认知/记忆、还没欠下的债都不带。
+  // 绑定章节就用那一章；全书级推演（不绑章）用「全书最后一章」当参照——
+  // 传 null 会让 isChapterWindowActive 一律放行，角色就带着后文的认知来提议了。
+  const orderIndex = chapterOrderIndexMap(params.novelId);
+  const chapterIndex = chapter?.id
+    ? orderIndex.get(chapter.id) ?? null
+    : (orderIndex.size ? Math.max(...orderIndex.values()) : null);
   const axiomsBlock = formatAxioms(params.novelId);
   const eventsBlock = formatCanonEvents(events);
   const cognitionBlock = formatCognition(params.novelId);
   const catalyst = params.catalyst.trim();
 
   // 智能体的连续性：把每个角色上一轮自己提过的行动带回底牌，让它记得自己昨天想做什么。
+  // 但这份「上轮记忆」也有章号窗：写第 5 章时不能带着第 40 章那轮提议里打算做的事上场。
+  // 未绑章的 run 是全书级，按最后一章处理——推第 5 章时它也属于「后文」，不进底牌。
+  const lastChapterIndex = orderIndex.size ? Math.max(...orderIndex.values()) : null;
   const priorProposals = new Map<string, EmergenceProposal>();
   for (const run of listEmergenceRuns(params.novelId).slice().sort((left, right) => left.createdAt.localeCompare(right.createdAt))) {
+    const runIndex = run.chapterId ? orderIndex.get(run.chapterId) ?? null : lastChapterIndex;
+    if (run.chapterId && runIndex === null) continue; // 绑的章已被删，无法判定时间窗，宁可不带
+    if (chapterIndex !== null && runIndex !== null && runIndex > chapterIndex) continue;
     for (const proposal of run.proposals ?? []) priorProposals.set(proposal.character, proposal);
   }
 
@@ -1755,13 +1950,56 @@ export async function* runEmergenceStream(params: EmergenceRunParams): AsyncGene
   let accumulated = "";
   let reported: UsageBox = { prompt: 0, completion: 0 };
   let estimatedPrompt = estimateTokens(`${axiomsBlock}\n${context.text}\n${eventsBlock}\n${cognitionBlock}\n${catalyst}`);
+  // 这一轮会发多次模型调用（逐角色提议 + 反应回合 + 聚合裁决），
+  // 所以每次调用的用量都要单独累计：以前只在「截断」分支累加，
+  // 成功的提议/反应调用被下一次 callJson 重置掉，ai_logs 只记得最后一次聚合。
   let spentPrompt = 0;
   let spentCompletion = 0;
+  let spentCachedInputTokens = 0;
+  let spentCacheReportedInputTokens = 0;
   const accountAttempt = () => {
     spentPrompt += reported.prompt || estimatedPrompt;
     spentCompletion += reported.completion || estimateTokens(accumulated);
+    spentCachedInputTokens += reported.cachedInputTokens ?? 0;
+    spentCacheReportedInputTokens += reported.cacheReportedInputTokens ?? 0;
   };
 
+  // 失败 / 中止路径也要结算用量、写 ai_logs：以前这三条提前 return 和作者中止
+  // 都发生在 addAiLog 之前，已经烧掉的 token 在账单和统计里凭空消失。
+  // finishUsage 幂等，放 try/finally 里兜住所有出口（成功、提前 return、抛异常）。
+  let outcomeStatus: AiLogStatus = "ok";
+  let outcomeError = "";
+  let settled = false;
+  const finishUsage = (): AiUsage => {
+    const usage = settleUsage(estimatedPrompt, estimateTokens(accumulated), reported, Date.now() - startedAt);
+    usage.promptTokens += spentPrompt;
+    usage.completionTokens += spentCompletion;
+    usage.totalTokens = usage.promptTokens + usage.completionTokens;
+    usage.cachedInputTokens = (usage.cachedInputTokens ?? 0) + spentCachedInputTokens || undefined;
+    usage.cacheReportedInputTokens = (usage.cacheReportedInputTokens ?? 0) + spentCacheReportedInputTokens || undefined;
+    if (!settled) {
+      settled = true;
+      addAiLog({
+        novelId: params.novelId,
+        chapterId: chapter?.id ?? null,
+        feature: "emergence",
+        provider: target.provider.name,
+        model: target.model,
+        promptTokens: usage.promptTokens,
+        cachedInputTokens: usage.cachedInputTokens,
+        cacheReportedInputTokens: usage.cacheReportedInputTokens,
+        completionTokens: usage.completionTokens,
+        latencyMs: usage.latencyMs,
+        status: outcomeStatus,
+        error: outcomeError,
+        responsePreview: accumulated.slice(0, 600),
+      });
+      recordAiTokens(usage.totalTokens);
+    }
+    return usage;
+  };
+
+  try {
   const declaredMax = target.provider.models.find((item) => item.id === target.model)?.maxOutputTokens;
   const callJson = async (system: string, user: string, temperature: number, budgetAttempt: number) => {
     const messages: AiMessage[] = [
@@ -1787,8 +2025,11 @@ export async function* runEmergenceStream(params: EmergenceRunParams): AsyncGene
       }
     } catch (error) {
       if (!isOutputLimitError(error) || params.signal?.aborted) throw error;
+      accountAttempt();
       return { parsed: null, truncated: true };
     }
+    // 每次调用（无论成败）都要计入本轮用量，否则逐角色提议的消耗会凭空消失。
+    accountAttempt();
     return { parsed: extractJson(accumulated), truncated: false };
   };
 
@@ -1799,20 +2040,26 @@ export async function* runEmergenceStream(params: EmergenceRunParams): AsyncGene
     yield { type: "delta", text: accumulated };
   } else {
     const presets = listPresets(params.novelId);
-    const preset = resolvePreset("emergence", presets);
+    const preset = resolvePreset("emergence", presets, undefined, params.locale);
 
     // 逐角色独立提议：每个角色只带自己的底牌，避免「一个全知模型替所有人想」。
     // 作者勾选的上场角色优先；没勾选时按角色权重自动挑选。
     const agentLimit = mode === "cautious" ? 4 : 3;
+    /** 一次推演最多发几次角色调用：手选的人比档位默认多时，以手选为准，但不破硬上限。 */
+    const MAX_AGENT_CALLS = 4;
     const requestedAgents = (params.agentIds ?? []).filter((id) => typeof id === "string" && id.trim());
     const agents = mode === "autonomous"
       ? []
       : requestedAgents.length
+        // 手选也要过「未登场」过滤，并设硬上限：route 允许传 12 个，
+        // 但一次推演发 12 次调用既烧钱又容易被限流。
+        // 作者明确勾了 4 个人时按 4 个跑——按档位砍成 3 个会静默丢掉他没同意丢掉的人。
         ? pickAgents(
           characters.filter((character) => requestedAgents.includes(character.id) && character.aiVisible),
-          requestedAgents.length,
+          Math.min(MAX_AGENT_CALLS, Math.max(agentLimit, requestedAgents.length)),
+          chapterIndex,
         )
-        : pickAgents(characters, agentLimit);
+        : pickAgents(characters, agentLimit, chapterIndex);
     if (agents.length >= 1) {
       const agentUserBase = [
         `【作品】${novel.title}${novel.genre ? `（${novel.genre}）` : ""}`,
@@ -1822,16 +2069,24 @@ export async function* runEmergenceStream(params: EmergenceRunParams): AsyncGene
         catalyst ? `【作者催化指令】\n${catalyst}` : "",
       ].filter(Boolean).join("\n\n");
       for (const [index, agent] of agents.entries()) {
-        yield { type: "stage", label: `角色提议：${agent.name}`, detail: `${index + 1}/${agents.length}` };
-        const result = await callJson(
-          EMERGENCE_AGENT_PROMPT,
-          `${agentUserBase}\n\n【你的角色】\n${formatAgentCard(agent, characters, priorProposals.get(agent.name))}`,
-          0.8,
-          0,
-        );
+        yield { type: "stage", label: "角色提议：{name}", detailValues: { name: agent.name }, detail: `${index + 1}/${agents.length}` };
+        let result: Awaited<ReturnType<typeof callJson>>;
+        try {
+          result = await callJson(
+            withLanguageDirective(EMERGENCE_AGENT_PROMPT, params.locale ?? "zh"),
+            `${agentUserBase}\n\n【你的角色】\n${formatAgentCard(agent, characters, priorProposals.get(agent.name), chapterIndex)}`,
+            0.8,
+            0,
+          );
+        } catch (error) {
+          // 单个角色的调用失败（网络/服务端）不该让整轮报废：
+          // 前面已经成功的提议仍然有效，用它们继续聚合。
+          params.signal?.throwIfAborted();
+          yield { type: "stage", label: "已跳过 {name} 的提议", detail: errorMessage(error), detailValues: { name: agent.name } };
+          continue;
+        }
         if (result.truncated || result.parsed === null) {
-          accountAttempt();
-          yield { type: "stage", label: `已跳过 ${agent.name} 的提议`, detail: EMERGENCE_PROPOSAL_TRUNCATED_MESSAGE };
+          yield { type: "stage", label: "已跳过 {name} 的提议", detail: EMERGENCE_PROPOSAL_TRUNCATED_MESSAGE, detailValues: { name: agent.name } };
           continue;
         }
         const proposal = normalizeEmergenceProposal(result.parsed, agent.name, knownNames);
@@ -1844,28 +2099,41 @@ export async function* runEmergenceStream(params: EmergenceRunParams): AsyncGene
       // 反应回合（谨慎档）：每个角色只看到别人「做了什么」，再决定按原计划 / 调整 / 加码 / 收手。
       // 只有公开动作互相可见；意图、代价、盲点始终私有。
       if (mode === "cautious" && proposals.length >= 2) {
-        const publicMoves = proposals
-          .map((proposal) => `- ${proposal.character}：${proposal.action}`)
+        // 「别人已经做出的公开动作」不该包含自己那条——自己的动作在另一个段落里给。
+        // 关键：必须在循环外取快照。循环里 proposals[index] 会被 applyEmergenceReaction
+        // 原地改写 action，若实时读，后反应的角色会看到前一个角色「反应后」的动作，
+        // 而不是大家基于同一份原始提议同时反应。
+        const publicSnapshots = proposals.map((item) => ({ character: item.character, action: item.action }));
+        const publicMovesFor = (self: string) => publicSnapshots
+          .filter((item) => item.character !== self)
+          .map((item) => `- ${item.character}：${item.action}`)
           .join("\n");
         for (const [index, proposal] of proposals.entries()) {
           const agent = agents.find((item) => item.name === proposal.character);
           if (!agent) continue;
-          yield { type: "stage", label: `反应回合：${agent.name}`, detail: `${index + 1}/${proposals.length}` };
-          const result = await callJson(
-            EMERGENCE_REACTION_PROMPT,
-            [
-              agentUserBase,
-              `【你的角色】\n${formatAgentCard(agent, characters, priorProposals.get(agent.name))}`,
-              `【你刚才定下的行动】\n想${proposal.intent}；打算${proposal.action}；愿付出${proposal.cost || "未说明"}`,
-              `【别人已经做出的公开动作】\n${publicMoves}`,
-              "【边界】你只看到这些动作，看不到他们的意图、代价和盲点；不要假装知道。",
-            ].join("\n\n"),
-            0.6,
-            0,
-          );
+          yield { type: "stage", label: "反应回合：{name}", detailValues: { name: agent.name }, detail: `${index + 1}/${proposals.length}` };
+          let result: Awaited<ReturnType<typeof callJson>>;
+          try {
+            result = await callJson(
+              withLanguageDirective(EMERGENCE_REACTION_PROMPT, params.locale ?? "zh"),
+              [
+                agentUserBase,
+                `【你的角色】\n${formatAgentCard(agent, characters, priorProposals.get(agent.name), chapterIndex)}`,
+                `【你刚才定下的行动】\n想${proposal.intent}；打算${proposal.action}；愿付出${proposal.cost || "未说明"}`,
+                `【别人已经做出的公开动作】\n${publicMovesFor(proposal.character)}`,
+                "【边界】你只看到这些动作，看不到他们的意图、代价和盲点；不要假装知道。",
+              ].join("\n\n"),
+              0.6,
+              0,
+            );
+          } catch (error) {
+            // 反应回合失败就保留原提议（按原计划），不影响整轮。
+            params.signal?.throwIfAborted();
+            yield { type: "stage", label: "已跳过 {name} 的反应", detail: errorMessage(error), detailValues: { name: agent.name } };
+            continue;
+          }
           if (result.truncated || result.parsed === null) {
-            accountAttempt();
-            yield { type: "stage", label: `已跳过 ${agent.name} 的反应`, detail: EMERGENCE_PROPOSAL_TRUNCATED_MESSAGE };
+            yield { type: "stage", label: "已跳过 {name} 的反应", detail: EMERGENCE_PROPOSAL_TRUNCATED_MESSAGE, detailValues: { name: agent.name } };
             continue;
           }
           proposals[index] = applyEmergenceReaction(proposal, result.parsed);
@@ -1885,29 +2153,57 @@ export async function* runEmergenceStream(params: EmergenceRunParams): AsyncGene
     const ruleBlock = proposals.length
       ? `${preset.systemPrompt}\n\n${EMERGENCE_AGGREGATE_RULES}`
       : preset.systemPrompt;
-
-    let parsed: unknown = null;
-    for (let attempt = 0; ; attempt += 1) {
-      if (attempt === 0 && proposals.length) yield { type: "stage", label: "聚合裁决：让提议互相碰撞" };
-      const system = [
-        ruleBlock,
-        emergenceModeRules(mode),
-        emergenceLengthRules(attempt > 0),
-        "只输出 JSON，不要输出 Markdown 代码块以外的任何文字。",
-      ].filter(Boolean).join("\n\n");
-      const user = [
+    // 作者在设置里改的涌现预设 userTemplate / temperature 此前是死代码：
+    // user 永远是这里手拼的那一版，温度写死 0.7。现在尊重模板；
+    // 模板没写 {{proposals}} 时把独立提议补在末尾（这是裁决的输入，缺了就没法碰撞）。
+    const presetVars = {
+      novelTitle: novel.title,
+      genre: novel.genre,
+      axioms: axiomsBlock,
+      context: context.text,
+      cognition: cognitionBlock,
+      events: eventsBlock,
+      catalyst,
+      proposals: proposalBlock,
+    };
+    const baseUser = preset.userTemplate
+      ? renderTemplate(preset.userTemplate, presetVars)
+      : [
         `【作品】${novel.title}${novel.genre ? `（${novel.genre}）` : ""}`,
         `【世界公理】\n${axiomsBlock}`,
         `【已有事实】\n${context.text}`,
         `【各角色认知（谁知道什么）】\n${cognitionBlock}`,
         `【正典事件流】\n${eventsBlock}`,
-        proposalBlock ? `【各角色独立提议（未经你调和）】\n${proposalBlock}` : "",
-        catalyst ? `【作者催化指令】\n${catalyst}` : "",
       ].filter(Boolean).join("\n\n");
-      const result = await callJson(system, user, 0.7, attempt);
+    // 模板漏了关键段落时补回去：没有公理就没有约束基座，没有正典事件就失去初始条件，
+    // 没有提议就无法「让它们碰撞」——这些都是推演的定义，不该因为改模板而静默消失。
+    // 只在作者真的用了自定义模板时才补段：系统默认分支的 baseUser 里已经含这些段。
+    const has = (token: string) => Boolean(preset.userTemplate?.includes(token));
+    const missingBlocks = preset.userTemplate ? [
+      has("{{axioms}}") ? "" : `【世界公理】\n${axiomsBlock}`,
+      has("{{context}}") ? "" : `【已有事实】\n${context.text}`,
+      has("{{events}}") ? "" : `【正典事件流】\n${eventsBlock}`,
+      has("{{proposals}}") || !proposalBlock ? "" : `【各角色独立提议（未经你调和）】\n${proposalBlock}`,
+    ].filter(Boolean) : [];
+    const userWithProposals = missingBlocks.length ? `${baseUser}\n\n${missingBlocks.join("\n\n")}` : baseUser;
+
+    let parsed: unknown = null;
+    for (let attempt = 0; ; attempt += 1) {
+      if (attempt === 0 && proposals.length) yield { type: "stage", label: "聚合裁决：让提议互相碰撞" };
+      const system = withLanguageDirective([
+        ruleBlock,
+        emergenceModeRules(mode),
+        emergenceLengthRules(attempt > 0),
+        "只输出 JSON，不要输出 Markdown 代码块以外的任何文字。",
+      ].filter(Boolean).join("\n\n"), params.locale ?? "zh");
+      const user = attempt === 0
+        ? userWithProposals
+        : `${userWithProposals}\n\n上一次输出过长或不是合法 JSON，这次精简字段、只留 2 条候选。`;
+      const result = await callJson(system, user, preset.temperature, attempt);
       if (result.truncated) {
-        accountAttempt();
         if (attempt >= 1) {
+          outcomeStatus = "error";
+          outcomeError = EMERGENCE_TRUNCATED_MESSAGE;
           yield { type: "error", message: EMERGENCE_TRUNCATED_MESSAGE, code: "length" };
           return;
         }
@@ -1915,11 +2211,12 @@ export async function* runEmergenceStream(params: EmergenceRunParams): AsyncGene
       }
       parsed = result.parsed;
       if (parsed !== null) break;
-      accountAttempt();
       if (attempt >= 1) {
+        outcomeStatus = "error";
+        outcomeError = "推演解析失败：模型连续两次没有返回完整 JSON。请重试或换用更稳定的模型。";
         yield {
           type: "error",
-          message: "推演解析失败：模型连续两次没有返回完整 JSON。请重试或换用更稳定的模型。",
+          message: outcomeError,
           code: "parse",
         };
         return;
@@ -1927,9 +2224,11 @@ export async function* runEmergenceStream(params: EmergenceRunParams): AsyncGene
     }
     payload = normalizeEmergence(parsed, knownNames);
     if (payload.candidates.length === 0) {
+      outcomeStatus = "error";
+      outcomeError = "模型没有给出有效的候选推演（缺标题或事件经过）。请补充催化指令或公理内容后重试。";
       yield {
         type: "error",
-        message: "模型没有给出有效的候选推演（缺标题或事件经过）。请补充催化指令或公理内容后重试。",
+        message: outcomeError,
         code: "empty",
       };
       return;
@@ -1937,7 +2236,11 @@ export async function* runEmergenceStream(params: EmergenceRunParams): AsyncGene
   }
 
   const run = createEmergenceRun(params.novelId, {
+    // 用 meta 里发出的同一个 id，runId 关联不断。
+    id: runId,
     chapterId: chapter?.id ?? null,
+    // 起点落库：采纳时靠它写 parentEventId，而不是靠会被清空的面板组件状态。
+    fromEventId: params.fromEventId ?? null,
     catalyst,
     candidates: payload.candidates,
     proposals,
@@ -1947,25 +2250,7 @@ export async function* runEmergenceStream(params: EmergenceRunParams): AsyncGene
     model: target.model,
   });
 
-  const usage = settleUsage(estimatedPrompt, estimateTokens(accumulated), reported, Date.now() - startedAt);
-  usage.promptTokens += spentPrompt;
-  usage.completionTokens += spentCompletion;
-  usage.totalTokens = usage.promptTokens + usage.completionTokens;
-  addAiLog({
-    novelId: params.novelId,
-    chapterId: chapter?.id ?? null,
-    feature: "emergence",
-    provider: target.provider.name,
-    model: target.model,
-    promptTokens: usage.promptTokens,
-    cachedInputTokens: usage.cachedInputTokens,
-    cacheReportedInputTokens: usage.cacheReportedInputTokens,
-    completionTokens: usage.completionTokens,
-    latencyMs: usage.latencyMs,
-    status: "ok",
-    responsePreview: accumulated.slice(0, 600),
-  });
-  recordAiTokens(usage.totalTokens);
+  const usage = finishUsage();
 
   yield {
     type: "action",
@@ -1979,4 +2264,21 @@ export async function* runEmergenceStream(params: EmergenceRunParams): AsyncGene
     ),
   };
   yield { type: "done", usage };
+  } finally {
+    // 抛异常 / 作者中止（客户端断开）时，把已烧掉的用量补记到 ai_logs。
+    // 三条 error 提前 return 已设好 outcomeStatus/outcomeError，这里不能覆盖它们；
+    // 只有走到这里仍是 "ok"（说明是异常或中止退出）时才补一个兜底状态。
+    if (!settled) {
+      if (outcomeStatus === "ok") {
+        if (params.signal?.aborted) {
+          outcomeStatus = "aborted";
+          outcomeError = "已取消";
+        } else {
+          outcomeStatus = "error";
+          outcomeError = "推演中断";
+        }
+      }
+      finishUsage();
+    }
+  }
 }

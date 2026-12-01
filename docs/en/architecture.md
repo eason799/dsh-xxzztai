@@ -66,7 +66,8 @@ SQLite, default `$DSH_HOME/xxzztai/xxzztai.db`; override with `XXZZTAI_DB_PATH` 
 | `agent_runs` (with change payloads) | multi-step runs, candidate changes, state, review verdicts and consecutive rejection rounds |
 | `memory_revisions` / `memory_artifacts` | apply/undo receipts, hashes and per-change artifacts for read-only audit |
 | `providers` / `app_settings` / `prompt_presets` | model services, settings, presets |
-| `ai_logs` / `word_snapshots` | usage log, word snapshots |
+| `ai_logs` / `word_snapshots` | usage log, library-wide word ledger (per local day) |
+| `novel_word_snapshots` | per-book word ledger keyed by (date, novel_id), since 0.9.0 |
 
 The database is the single source of truth; the UI keeps no draft copy (review state is restored from the run record on the server).
 
@@ -95,5 +96,7 @@ The recall ledger maps familiarity / accessibility / fidelity to writing permiss
 
 - All model calls go through the host bridge (`HarnessBridge`); the browser never sees credentials and never talks to DeepSeek directly.
 - No telemetry, no upload of manuscripts. Context is only sent when you actually send an AI request, to the DeepSeek service you selected.
-- No third-party gateways; multi-provider support was removed during the plugin port.
+- Chat models use the DeepSeek official endpoint, the account route, and the Harness channel. A custom Base URL (any OpenAI-compatible endpoint) is also supported, but https is required — only local and private-network addresses (for example a self-hosted Ollama) may use http; non-HTTP schemes such as `file://` and link-local addresses (such as the cloud metadata endpoint `169.254.169.254`) are rejected. Image generation accepts any OpenAI-compatible service under the same address policy; an image URL returned by the service (`data[0].url`) must also pass that policy and share the Base URL's origin (since v0.14.6). Outbound requests never follow redirects (`redirect: "error"`), so a 302 from an allowed address cannot send the request somewhere else.
+- Provider and image keys are stored as plain text in SQLite; the API only ever returns masks. That is the local-first trade-off — encrypt the data directory yourself if you put it on a shared location. Whether a backup carries keys is decided by the export options.
+- `/api/novels/:id` covers the book itself (CRUD, export); `/api/novel/:novelId/*` covers resources attached to a book (directory tree, chapters, illustrations, emergence). Both live under the `/xxzztai` prefix.
 - Host-side changes require restarting Harness; browser-side changes only need a refresh (asset URLs carry a content hash `rev`).

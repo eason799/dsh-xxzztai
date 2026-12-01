@@ -7,6 +7,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const ANCHOR_FIELDS: FieldSpec = {
+  title: "str",
   constraint: "str",
   active: "bool",
   orderIndex: "num",
@@ -26,6 +27,11 @@ export const PATCH = handle<{ id: string }>(async (request, { params }) => {
     return bad("锚点已有新修改，请重新打开并核对后保存", 409);
   }
   const patch = pickFields<EmergenceAnchor>(body, ANCHOR_FIELDS);
+  if (typeof patch.title === "string") {
+    patch.title = patch.title.trim();
+    if (!patch.title) return bad("锚点标题不能为空");
+    if (patch.title.length > 80) return bad("锚点标题最多 80 个字");
+  }
   if (typeof patch.constraint === "string" && patch.constraint.length > 400) {
     return bad("锚点约束最多 400 个字");
   }

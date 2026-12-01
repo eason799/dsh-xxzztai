@@ -27,7 +27,24 @@ export interface Novel {
   status: NovelStatus;
   /** 目标总字数 */
   wordGoal: number;
+  /** 目标截止日期（YYYY-MM-DD，本地日）；空字符串表示没设 */
+  deadline: string;
   targetChapters: number;
+  /**
+   * 投稿口径（连载用）：投哪家平台、写给谁、对标哪几本、更新节奏。
+   * 这些不写进库，AI 每次换会话都得重新口头交代一遍；写下来才能按平台尺度写作。
+   */
+  platform: string;
+  targetReader: string;
+  /** 对标作品：给模型看「这个平台的合格线长什么样」 */
+  benchmarkBooks: string[];
+  /** 更新节奏，如「日更 4000 字」；影响存稿与断更提醒的口径 */
+  updateFreq: string;
+  /**
+   * 过审追加词表：平台退稿时回传的具体词，粘进来就参与全稿扫描。
+   * 内置词表只收通用高风险词；每家的雷区不一样，退稿后能复盘才不会再撞第二次。
+   */
+  complianceWords: string[];
   /** 文风指南：叙述视角、语言风格、禁用词等，会进入 AI 上下文 */
   styleGuide: string;
   /** 本书插画画风；留空沿用设置里的默认画风（不同作品可以各用一套） */
@@ -70,11 +87,35 @@ export interface Chapter {
   durationDays: number;
   /** 备注：本章要写什么、修改待办 */
   notes: string;
+  /**
+   * 发布台账：这一章真正上线的日期（YYYY-MM-DD）。
+   * 定稿不等于发布——存稿天数、断更预警都要靠这个字段算，所以不从状态推导。
+   */
+  publishedAt: string;
   createdAt: string;
   updatedAt: string;
 }
 
 export type ChapterSummary = Omit<Chapter, "content">;
+
+/**
+ * 读者数据快照：平台后台的「追读人数 / 完读率 / 收藏」。
+ * 一本书每章一条（重录即覆盖），用来算弃书点：相邻两章的追读差就是这一章掉的人。
+ */
+export interface ReaderSnapshot {
+  id: ID;
+  novelId: ID;
+  chapterId: ID;
+  /** 追读 / 阅读人数 */
+  readers: number;
+  /** 完读率，0–100 的整数百分比 */
+  completionRate: number;
+  /** 收藏 / 加入书架 */
+  favorites: number;
+  /** 录入日期（YYYY-MM-DD） */
+  recordedAt: string;
+  updatedAt: string;
+}
 
 /* ============================== 故事时间线与世界快照 ============================== */
 
@@ -176,6 +217,18 @@ export interface VolumeOutline {
   keyEvents: string[];
   /** 本卷要收/埋的伏笔 */
   foreshadowPlan: string[];
+  /**
+   * 连载要用的四个刻度。只写「简介 + 目标」的话，战力膨胀、换地图全靠回忆，
+   * 只能等崩了才发现；写成字段才能在本卷写完时对账。
+   */
+  /** 卷主题：这一卷到底在讲什么（一句话） */
+  theme: string;
+  /** 卷收获：本卷结束时主角拿到了什么（境界 / 资源 / 人脉 / 情报） */
+  gain: string;
+  /** 实力上限：本卷允许触及的最高战力，越级要付什么代价 */
+  powerCeiling: string;
+  /** 换地图：本卷是否换舞台，旧舞台怎么收尾 */
+  mapChange: string;
   updatedAt: string;
 }
 
@@ -193,6 +246,29 @@ export interface ScenePlan {
 /** 章纲的节奏标记：悬念与转折的强度，方便扫读整卷的起伏。 */
 export type BlueprintTension = "low" | "medium" | "high";
 
+/**
+ * 章末钩子的四种类型（网文实操口径）。
+ * 之前钩子只是 string[]，「连续两章同型」只能靠作者记；标了类型才能被体检拦住。
+ * 旧数据（纯字符串）导入后类型为空，不算「同型」，也不硬猜。
+ */
+export type HookKind = "crisis" | "suspense" | "twist" | "expectation";
+
+export interface ChapterHook {
+  /** 空字符串 = 旧数据 / 作者还没标类型 */
+  kind: HookKind | "";
+  text: string;
+}
+
+export const HOOK_KINDS: HookKind[] = ["crisis", "suspense", "twist", "expectation"];
+
+export const HOOK_KIND_LABEL: Record<HookKind | "unspecified", string> = {
+  crisis: "危机",
+  suspense: "悬念",
+  twist: "反转",
+  expectation: "期待",
+  unspecified: "未分类",
+};
+
 export interface ChapterBlueprint {
   id: ID;
   chapterId: ID;
@@ -209,7 +285,7 @@ export interface ChapterBlueprint {
   /** 关键情节节点 */
   plotPoints: string[];
   /** 章末钩子 */
-  hooks: string[];
+  hooks: ChapterHook[];
   /** 悬念强度：这一章留下的疑问有多强 */
   suspense: BlueprintTension;
   /** 转折强度：这一章推翻或反转的力度 */
@@ -373,6 +449,20 @@ export interface RelationshipDebt {
   untilChapter?: number | null;
 }
 
+export type CharacterStatus = "active" | "dead" | "missing";
+
+/**
+ * 角色时空状态（世界涌现的「空间一致性」底座）：
+ * - active 在场：可以行动、可以被别人的事件牵连；
+ * - dead 已死亡：不再参与推演提议，也不能被写成「又坐回酒桌」；
+ * - missing 失踪 / 离场：仍可能存在，但不在当前场景，涉及他要写明怎么到场。
+ */
+export const CHARACTER_STATUS_LABEL: Record<CharacterStatus, string> = {
+  active: "在场",
+  dead: "已死亡",
+  missing: "失踪",
+};
+
 export interface Character {
   id: ID;
   novelId: ID;
@@ -385,6 +475,12 @@ export interface Character {
   appearance: string;
   /** 性格与行事逻辑 */
   personality: string;
+  /**
+   * 行为红线：「绝不会做」的事，逐条写。
+   * 审校提示词里写着「红线逐条对照，越线即 P0」，没有这个字段这条检查就是空转——
+   * 第 80 章让主角做一件违心的事，人事后能看出，工具事后看不出来。
+   */
+  redLines: string[];
   goals: string;
   secrets: string;
   /** 人物弧光 */
@@ -396,6 +492,10 @@ export interface Character {
   relations: CharacterRelation[];
   /** 当前状态（动态，档案会更新） */
   currentState: string;
+  /** 时空状态：死亡角色退出推演，失踪角色涉及时要写明如何到场 */
+  status: CharacterStatus;
+  /** 当前位置（自由文本，如「雾港·祠堂」）：事件必须能解释角色为什么在这里 */
+  location: string;
   /**
    * 隐性层（涌现第二阶段）：自我叙事、恐惧、执念、认知偏差。
    * 角色在压力下的选择由显性目标与这层隐性动机共同决定。
@@ -641,6 +741,10 @@ export interface EmergenceCandidate {
   causality: string;
   /** 对世界状态的具体改变 */
   worldDelta: string;
+  /** 事件发生的地点（空间一致性：必须能解释涉事角色为什么在这里） */
+  place: string;
+  /** 故事内时间（时间一致性：如「第三日黄昏」，承接正典事件流的时序） */
+  storyTime: string;
   /** 可能的连锁后果 */
   consequences: string[];
   /** 涉及角色（采纳时写入正典事件，供时间线与后续推演使用） */
@@ -732,6 +836,13 @@ export interface EmergenceRun {
   /** 本轮使用的干预档位 */
   mode: EmergenceMode;
   status: EmergenceRunStatus;
+  /**
+   * 本轮推演的起点事件（「从此节点重推」）。
+   *
+   * 必须存在 run 上而不是只存在面板状态里：它是采纳时写 parentEventId 的唯一来源。
+   * 以前只放在组件 state 里，推演一成功就被清掉，于是产出的事件永远接不回因果链。
+   */
+  fromEventId: ID | null;
   provider: string;
   model: string;
   createdAt: string;
@@ -758,6 +869,9 @@ export interface EmergenceEvent {
   description: string;
   causality: string;
   worldDelta: string;
+  /** 事件发生地点与故事内时间（采纳时从候选带过来；老事件为空） */
+  place: string;
+  storyTime: string;
   consequences: string[];
   /** 该事件对角色状态 / 认知 / 记忆的回写清单 */
   effects: EmergenceEffect[];
@@ -836,6 +950,39 @@ export interface ArchiveConflict {
   resolvedAt?: string;
 }
 
+/** 认知动作：得知 / 误信 / 遗忘 / 纠正（correct 用于把误信改回真知）。 */
+export type KnowledgeAction = "learn" | "mislearn" | "forget" | "correct";
+
+export const KNOWLEDGE_ACTION_LABEL: Record<KnowledgeAction, string> = {
+  learn: "得知",
+  mislearn: "误信",
+  forget: "遗忘",
+  correct: "纠正",
+};
+
+/**
+ * 认知账本事件：这一章里某个角色对某个「认知主题键」的状态变化。
+ * key 是闭集主键——同一件事在全书必须用同一个词，否则跨章投影对不上账。
+ */
+export interface KnowledgeEvent {
+  name: string;
+  key: string;
+  /** 事件之后该角色应当相信的命题（真实情况） */
+  statement: string;
+  action: KnowledgeAction;
+  /** mislearn 时他信的错误内容 */
+  belief?: string;
+  /** 逐字引文（≤40 字），必须能在本章正文里找到 */
+  quote?: string;
+}
+
+/** 正文里角色动用某条认知的地方：闭集引用 + 逐字引文，由代码判断「他此刻该不该知道」。 */
+export interface KnowledgeUse {
+  name: string;
+  key: string;
+  quote: string;
+}
+
 export interface StoryArchive {
   id: ID;
   novelId: ID;
@@ -849,6 +996,10 @@ export interface StoryArchive {
   ledger: LedgerEntry[];
   timeline: TimelineEntry[];
   foreshadows: { title: string; status: string; note: string }[];
+  /** 认知账本事件：这一章谁对「什么」由不知到知 / 由知到误 / 忘掉 / 纠正（可选，旧档案没有） */
+  knowledge?: KnowledgeEvent[];
+  /** 本章正文里角色动用已知信息的地方（逐字引文，供知情权越界比对；可选） */
+  knowledgeUse?: KnowledgeUse[];
   /** 待确认的冲突 */
   conflicts: ArchiveConflict[];
   status: ArchiveStatus;
@@ -859,8 +1010,119 @@ export interface StoryArchive {
   updatedAt: string;
 }
 
-/** 章节插图：独立图层，不写入正文 HTML。 */
-export interface Illustration {
+/**
+ * 设定断言：作者亲手签下的「某主体在某个属性上是什么」。
+ * 它是自由文本设定里唯一能被机器确定性比对的一小块——两条同主体同谓词、
+ * 值不同的断言是互斥的，这件事不需要模型判断。自由文本设定本身仍不比对。
+ */
+export type AssertionSubjectKind = "character" | "place" | "world" | "custom";
+
+export const ASSERTION_SUBJECT_KIND_LABEL: Record<AssertionSubjectKind, string> = {
+  character: "角色",
+  place: "地点",
+  world: "设定",
+  custom: "自由主题",
+};
+
+export interface AssertionPredicateSpec {
+  id: string;
+  label: string;
+  /** 允许挂这个谓词的主体类型：角色状态不该断言到地点头上 */
+  subjectKinds: AssertionSubjectKind[];
+  /** 档案里能对上账的字段；没有这一项就不做档案对账（只有互斥判定） */
+  archiveField?: "settingStates" | "characterStates";
+}
+
+/** 谓词闭集：只收「同主体同属性、不同值必然冲突」的四类。 */
+export const ASSERTION_PREDICATES: AssertionPredicateSpec[] = [
+  { id: "world.rule", label: "世界规则", subjectKinds: ["world", "custom"] },
+  { id: "character.state", label: "角色状态", subjectKinds: ["character"], archiveField: "characterStates" },
+  { id: "character.ability", label: "能力上限", subjectKinds: ["character"] },
+  { id: "place.status", label: "地点状态", subjectKinds: ["place"], archiveField: "settingStates" },
+];
+
+export const ASSERTION_PREDICATE_LABEL: Record<string, string> = Object.fromEntries(
+  ASSERTION_PREDICATES.map((item) => [item.id, item.label]),
+);
+
+export function assertionPredicateSpec(predicate: string): AssertionPredicateSpec | undefined {
+  return ASSERTION_PREDICATES.find((item) => item.id === predicate);
+}
+
+export interface SettingAssertion {
+  id: ID;
+  novelId: ID;
+  subjectKind: AssertionSubjectKind;
+  subjectName: string;
+  /** 谓词闭集 id，见 ASSERTION_PREDICATES */
+  predicate: string;
+  value: string;
+  note: string;
+  /** 断言从哪一章正文里读出来的；null = 作者直接按设定签的，不锚定正文 */
+  chapterId: ID | null;
+  /** 逐字引文：chapterId 存在时必填，服务端校验它能在这章正文里找到 */
+  quote: string;
+  /** retired 停止注入、不参与互斥判定（旧断言不该永远堵住新设定） */
+  status: "confirmed" | "retired";
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * 物品账本：谁在第几章拿到了什么、丢掉了什么。
+ *
+ * 它记的是「持有关系的变化」，不是物品设定；持有量由账本按章序累加，
+ * 不缓存 totals——缓存就会和正文脱节。`note` 是纯备注，不参与持有投影。
+ */
+export type ItemLedgerAction = "acquired" | "lost" | "note";
+
+export const ITEM_LEDGER_ACTION_LABEL: Record<ItemLedgerAction, string> = {
+  acquired: "获得",
+  lost: "失去",
+  note: "备注",
+};
+
+export interface ItemLedgerEntry {
+  id: ID;
+  novelId: ID;
+  /** 物品名（作者写法；比对时归一化，不改库里的原文） */
+  itemName: string;
+  /** 持有人：角色卡上的正式名；没有对应角色卡时允许自写 */
+  holderName: string;
+  action: ItemLedgerAction;
+  /** acquired / lost 的数量；note 恒为 0 */
+  quantity: number;
+  /** 这次变化发生在哪一章；null = 不锚定章节（作者补录，按「最早」处理） */
+  chapterId: ID | null;
+  /** 逐字引文：锚定章节时必填，服务端校验 */
+  quote: string;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * 章节封存版本：定稿那一刻的正文快照，追加写、不许改。
+ *
+ * `contentHash` 是入库时对 `content` 算的 sha256。此后任何一次读取都能把
+ * 内容重新算一遍来证明它没被改过——"不可变"因此不是一条口头承诺，而是一个可复算的值。
+ * 同一章可以有多份封存（改过稿就再封一次），最新一份生效，旧的不删除、不改写。
+ */
+export interface ChapterSeal {
+  id: ID;
+  novelId: ID;
+  /** 章节被删后封存仍保留（chapterId 置空），正文不在作品里也能证明当时写了什么 */
+  chapterId: ID | null;
+  chapterTitle: string;
+  content: string;
+  /** sha256(content)，十六进制 */
+  contentHash: string;
+  wordCount: number;
+  note: string;
+  sealedAt: string;
+}
+
+/** 章节插图：独立图层，不写入正文 HTML。 */export interface Illustration {
   id: ID;
   novelId: ID;
   chapterId: ID | null;
@@ -959,6 +1221,7 @@ export type AiFeature =
   | "synopsis"
   | "consistency-check"
   | "pacing"
+  | "cliche-check"
   | "style-extract"
   | "style-merge"
   | "chapter-sync"
@@ -982,7 +1245,7 @@ export type AiStreamEvent =
   | { type: "agent-preview"; runId: string; text: string }
   | { type: "agent-thinking"; thought: import("@/lib/ai/agent/types").AgentThought; phase: "start" | "delta" | "end" }
   | { type: "meta"; runId: string; feature: AiFeature; provider: string; model: string }
-  | { type: "stage"; label: string; detail?: string }
+  | { type: "stage"; label: string; detail?: string; detailValues?: Record<string, string | number> }
   | { type: "delta"; text: string }
   | { type: "reasoning"; text: string }
   | { type: "action"; action: AiAction }
@@ -1037,6 +1300,14 @@ export interface ContextConfig {
   contextBudget: number;
   /** 单次输出上限（token），0 = 用模型默认值 */
   maxTokens: number;
+  /**
+   * 只注入「公开可见」的事实：逐角色提议时必须打开。
+   *
+   * 关掉 includeCharacters 只是不写角色卡，L0 硬契约与「翻旧账」仍会按全量角色生成，
+   * 于是 A 的提议 prompt 里会看到 B 的秘密债、B 的重记忆——信息不对称当场失效。
+   * 打开这个开关后，这两段只保留不指向具体角色的公开条目。
+   */
+  publicFactsOnly?: boolean;
 }
 
 export interface ChatSession {
@@ -1186,8 +1457,8 @@ export interface AiLog {
 
 /* ============================== 设置 / 统计 / 导入导出 ============================== */
 
-/** 插图比例。1:1 方形、3:2 横幅、16:9 宽幅；对应尺寸见 lib/illustrations/aspect.ts。 */
-export type IllustrationAspect = "1:1" | "3:2" | "16:9";
+/** 插图比例。1:1 方形、2:3 竖幅、3:2 横幅、16:9 宽幅；对应尺寸见 lib/illustrations/aspect.ts。 */
+export type IllustrationAspect = "1:1" | "2:3" | "3:2" | "16:9";
 
 /** 图像生成通道：OpenAI 兼容的 /images/generations。默认 Agnes 免费 flash 模型，可改。 */
 export interface ImageSettings {
@@ -1302,6 +1573,199 @@ export interface ImportOptions {
   volumeTitle: string;
   stripMarkdown: boolean;
   generateSummary: boolean;
+}
+
+/* ============================== 写作统计 ============================== */
+
+export interface WritingDay {
+  /** 本地日期 YYYY-MM-DD */
+  date: string;
+  words: number;
+}
+
+export interface WritingWeek {
+  /** 周一 YYYY-MM-DD */
+  start: string;
+  words: number;
+}
+
+export interface WritingVolumeForecast {
+  id: ID;
+  title: string;
+  chapters: number;
+  /** 已经动过笔的章节数 */
+  writtenChapters: number;
+  words: number;
+  /** 章纲目标字数合计（没写章纲的章节按均章长估算） */
+  targetWords: number;
+  /** 按章纲目标算出的待写字数 */
+  remainingWords: number;
+  /** 按最近的日均速度估算还要几天；没有速度或没有待写字数时为 null */
+  etaDays: number | null;
+  /** 预计完成日期 YYYY-MM-DD */
+  etaDate: string | null;
+}
+
+export interface WritingNovelForecast {
+  id: ID;
+  title: string;
+  words: number;
+  wordGoal: number;
+  targetChapters: number;
+  chapters: number;
+  doneChapters: number;
+  openChapters: number;
+  avgChapterWords: number;
+  remainingWords: number;
+  etaDays: number | null;
+  etaDate: string | null;
+  volumes: WritingVolumeForecast[];
+  /** 未分卷章节的合计（有未分卷章节时前端要说明它们不在卷预估里） */
+  looseChapters: number;
+  looseWords: number;
+  looseRemainingWords: number;
+}
+
+/** 历史视图的粒度：按天 / 按周 / 按月 / 按年（整年日历） */
+export type WritingRange = "day" | "week" | "month" | "year";
+
+export interface WritingHistoryBucket {
+  /** 天：YYYY-MM-DD；周：周一 YYYY-MM-DD；月：YYYY-MM */
+  key: string;
+  words: number;
+}
+
+export interface WritingBookShare {
+  id: ID;
+  title: string;
+  words7: number;
+  words30: number;
+  /** 自 0.9.0 开始记录的作品流水；更早的字数只进了全库总账 */
+  wordsAll: number;
+}
+
+export interface WritingYearReview {
+  year: number;
+  total: number;
+  /** 这一年动过笔的天数 */
+  activeDays: number;
+  bestDay: WritingHistoryBucket | null;
+  bestMonth: WritingHistoryBucket | null;
+  /** 这一年里最长的连续天数（不跨年） */
+  longestStreak: number;
+  currentStreak: number;
+  months: WritingHistoryBucket[];
+  /** 有记录（或就是今年）的年份，供年度回顾左右切换 */
+  availableYears: number[];
+}
+
+export interface WritingHistory {
+  range: WritingRange;
+  /** 传了 novelId 时只有这本书的流水 */
+  novelId: ID | null;
+  /** day=30 天、week=12 周、month=12 个月、year=12 个月 */
+  buckets: WritingHistoryBucket[];
+  total: number;
+  /** 按作品切分（近 7 天 / 近 30 天 / 累计），只在全部作品时有意义 */
+  byNovel: WritingBookShare[];
+  /** 按年时才有：整年逐日（含补 0，未来日期由前端按日期判断） */
+  days?: WritingDay[];
+  /** 按年时才有 */
+  review?: WritingYearReview;
+  /** 按月时才有：本月小结 */
+  recap?: WritingMonthRecap;
+}
+
+/** 目标提醒的类型：文案由前端按语言拼，服务端只给事实 */
+export type WritingReminderKind =
+  | "goal-met"
+  | "goal-behind"
+  | "deadline-soon"
+  | "deadline-passed"
+  | "stalled"
+  | "slowing";
+
+export interface WritingReminder {
+  kind: WritingReminderKind;
+  /** 差了/还差多少字 */
+  gap?: number;
+  /** 剩几天 / 过了几天 / 几天没写 */
+  days?: number;
+  /** 每天要写多少字才赶得上 */
+  perDay?: number;
+  words?: number;
+}
+
+export type WritingPlanStatus = "no-goal" | "done" | "overdue" | "behind" | "on-track" | "ahead";
+
+export interface WritingPlan {
+  novelId: ID;
+  wordGoal: number;
+  words: number;
+  /** 空字符串表示没设截止日期 */
+  deadline: string;
+  /** 距截止还有几天（含今天）；过期是负数；没设截止日为 null */
+  daysLeft: number | null;
+  /** 按天线性推进，今天「应该」写到的字数 */
+  expectedWords: number | null;
+  /** 实际减应该：正数是超前，负数是落后 */
+  gap: number | null;
+  /** 剩余字数 / 剩余天数（含今天） */
+  perDayNeeded: number | null;
+  pace7: number;
+  pace30: number;
+  status: WritingPlanStatus;
+  lastActiveDay: string | null;
+  daysSinceActive: number | null;
+  reminders: WritingReminder[];
+}
+
+export interface WritingMonthTopBook {
+  id: ID;
+  title: string;
+  words: number;
+}
+
+export interface WritingMonthRecap {
+  /** YYYY-MM */
+  month: string;
+  words: number;
+  activeDays: number;
+  daysInMonth: number;
+  bestDay: WritingHistoryBucket | null;
+  bestWeek: WritingHistoryBucket | null;
+  longestStreak: number;
+  /** 上个月整月字数（没有记录时为 0） */
+  prevWords: number;
+  /** 与上月相比的百分比；上月为 0 时给 null，不编「+∞」 */
+  deltaPercent: number | null;
+  topBooks: WritingMonthTopBook[];
+  daily: WritingDay[];
+}
+
+export interface WritingStats {
+  today: number;
+  yesterday: number;
+  last7: number;
+  last30: number;
+  /** 近 7 天 / 近 30 天的日均字数（按自然日算，没写字的那天算 0） */
+  pace7: number;
+  pace30: number;
+  bestDay: WritingDay | null;
+  /** 近 30 天里动过笔的天数 */
+  activeDays30: number;
+  /** 今天（今天没写则从昨天算起）往前连续写字的天数 */
+  currentStreak: number;
+  /** 历史最长连续天数 */
+  longestStreak: number;
+  /** 近 90 天，缺的天补 0 */
+  daily: WritingDay[];
+  /** 近 8 周，周一起算 */
+  weekly: WritingWeek[];
+  /** 传入 novelId 时才有 */
+  novel: WritingNovelForecast | null;
+  /** 传入 novelId 时才有：目标进度与提醒（截止日期没设也为空字段） */
+  plan: WritingPlan | null;
 }
 
 export interface SearchResult {
@@ -1443,6 +1907,7 @@ export const AI_FEATURE_LABEL: Record<AiFeature, string> = {
   titles: "起名",
   synopsis: "简介",
   "consistency-check": "一致性检查",
+  "cliche-check": "反套路检查",
   pacing: "节奏分析",
   "style-extract": "提炼文风",
   "style-merge": "合并文风",

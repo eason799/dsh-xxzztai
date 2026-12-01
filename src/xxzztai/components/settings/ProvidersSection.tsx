@@ -343,6 +343,7 @@ export function ProvidersSection({ settings, update }: ProvidersSectionProps) {
                       checked={provider.enabled}
                       disabled={togglingId === provider.id}
                       onChange={(checked) => void toggle(provider, checked)}
+                      aria-label={tr("启用 {name}", { name: provider.name })}
                     />
                     {provider.kind !== "demo" ? (
                       <>

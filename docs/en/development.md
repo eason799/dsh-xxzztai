@@ -21,7 +21,10 @@ Build dependencies only (esbuild, Tailwind CLI, React types). Published packages
 | `npm run check` | manifest checks: name, `cordis.patch.yml`, exports, README install command, artefacts |
 | `npm run check:i18n` | localization gate: missing dictionary entries, untranslated server errors, and untranslated client UI strings all fail |
 | `npm run smoke` | smoke test: boots the HTTP handler in a temp dir and exercises key endpoints |
-| `npm run test` | build + check + the i18n check + smoke |
+| `npm run lint` | Biome static checks (`biome.json` enables only a minimal rule set: `noExplicitAny`, `noDoubleEquals`, `noConsole`, `useConst`) |
+| `npm run test:e2e` | Playwright browser smoke: mounts `dist/client.js` into a fake host slot and verifies mount → fetch → render → search. CI uses bundled Chromium; when the local download is unavailable, set `PLAYWRIGHT_CHANNEL=msedge` to use the system browser |
+| `npm run test:stats-edge` | statistics/planning/EPUB/CSV edge regression: deletion cascade, backup copy, month-boundary recap, leap years, plan-line math, missing-image placeholder, CSV formula injection |
+| `npm run test` | the chain above plus lint, typecheck, demo/mutation/prompt/aspect regressions, and the quality evaluation |
 | `npm pack --dry-run` | check that the package contains both `dist/` entry points and `cordis.patch.yml` |
 | `npm run reinstall -- <profile>` | replace an existing copied install for debugging. Use the DSH CLI for the first install |
 
@@ -57,7 +60,7 @@ Step 3 is the important one. Scanning only `tr("literal")` cannot see the patter
 
 The allowlist `scripts/i18n-allowlist.mjs` accepts three kinds of entries only: field names and prompts sent to the model, aliases used for matching but never rendered, and demo or author content. Before adding an entry, confirm the string really cannot appear in the English UI.
 
-## 5. Local development instance
+## 6. Local development instance
 
 Run a separate instance so you never touch the profile you actually use.
 
@@ -91,7 +94,7 @@ Run a separate instance so you never touch the profile you actually use.
 
 4. Run `npm run build` and restart the dev instance after changing runtime code. The profile remains linked to the checkout.
 
-## 6. Visual verification (optional)
+## 7. Visual verification (optional)
 
 The repo does not depend on browser automation, but a headless Chrome screenshot is handy:
 
@@ -103,7 +106,7 @@ chrome --headless=new --no-sandbox --disable-gpu --disable-crash-reporter \
 
 For interaction (clicks, waiting on streaming output) drive CDP directly: connect to the `webSocketDebuggerUrl` from `/json/version` and send `Runtime.evaluate` / `Input.dispatchMouseEvent`.
 
-## 7. Release checklist
+## 8. Release checklist
 
 Branch pushes and PRs run CI. Bump the version in the PR itself (never on `main` after the fact):
 
@@ -126,7 +129,7 @@ The npm Trusted Publisher binds `release.yml` in `eason799/dsh-xxzztai` and perm
 
 Builds generate `dist/` and ship it in the archive. Developers link the checkout. The catalog entry uses [market-entry.yml](../market-entry.yml), while [screenshots.json](../../screenshots.json) provides gallery images. The market links npm using the manifest's `repository` field.
 
-## 8. Layout
+## 9. Layout
 
 ```
 client/            plugin half: shadow DOM mount, slot registration, styles

@@ -3,9 +3,11 @@
  * repo.saveSettings 是浅合并，这里先按现有设置做深合并，避免子对象丢字段。
  */
 import { ApiError } from "@/lib/api-utils";
+import { baseUrlError } from "@/lib/ai/provider";
 import { MAX_CONTEXT_BUDGET, MAX_OUTPUT_TOKENS } from "@/lib/types";
+import { ILLUSTRATION_ASPECTS } from "@/lib/illustrations/aspect";
 import { unifyModelSettings } from "@/lib/model-settings";
-import type { AgentId, AgentPersonaOverride, AiPricing, AppSettings, ContextConfig } from "@/lib/types";
+import type { AgentId, AgentPersonaOverride, AiPricing, AppSettings, ContextConfig, IllustrationAspect } from "@/lib/types";
 import { AGENT_IDS, isObject, pickEnum, pickFields, type FieldSpec, type Json } from "./http";
 
 type Models = AppSettings["models"];
@@ -102,7 +104,9 @@ function mergeImage(current: AppSettings["image"], raw: unknown): AppSettings["i
   if (raw.baseUrl !== undefined) {
     if (typeof raw.baseUrl !== "string") throw new ApiError("图像 Base URL 必须是字符串", 400);
     const value = raw.baseUrl.trim().replace(/\/+$/, "");
-    if (!/^https?:\/\/\S+$/i.test(value)) throw new ApiError("图像 Base URL 必须是 http(s) 地址", 400);
+    if (!value) throw new ApiError("图像 Base URL 不能为空", 400);
+    const urlError = baseUrlError(value);
+    if (urlError) throw new ApiError(`图像 ${urlError}`, 400);
     next.baseUrl = value;
   }
   if (raw.model !== undefined) {
@@ -124,6 +128,14 @@ function mergeImage(current: AppSettings["image"], raw: unknown): AppSettings["i
   if (raw.autoInsert !== undefined) {
     if (typeof raw.autoInsert !== "boolean") throw new ApiError("自动插入开关必须是布尔值", 400);
     next.autoInsert = raw.autoInsert;
+  }
+  // 比例此前被 mergeImage 漏掉：设置页点了「宽幅」返回 200，库里却仍是 1:1，
+  // 所有插图都被静默画成方图。这里必须落库，非法值也必须报错而不是回退。
+  if (raw.aspect !== undefined) {
+    if (typeof raw.aspect !== "string" || !ILLUSTRATION_ASPECTS.includes(raw.aspect as IllustrationAspect)) {
+      throw new ApiError(`画幅比例只支持 ${ILLUSTRATION_ASPECTS.join(" / ")}`, 400);
+    }
+    next.aspect = raw.aspect as IllustrationAspect;
   }
   return next;
 }

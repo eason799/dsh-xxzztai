@@ -188,7 +188,7 @@ export function streamAiCodex(
   return fetch(apiUrl("/api/ai/codex"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(req),
+    body: JSON.stringify({ ...req, locale: getXxzztaiLocale() }),
     signal: handlers.signal,
   }).then((res) => consumeSse(res, handlers));
 }

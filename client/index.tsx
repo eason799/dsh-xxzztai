@@ -44,8 +44,10 @@ function RightTabBody({ openWorkbench }: { openWorkbench?: () => void }) {
           height: 30,
           border: 0,
           borderRadius: 8,
-          background: "#366b9a",
-          color: "#fff",
+          // 这个按钮渲染在宿主右侧栏里，不在 shadow root 内，拿不到插件的设计 token，
+          // 所以走宿主主题变量；取不到时回落到与 --accent 相同的值。
+          background: "var(--dsh-accent, var(--accent, #366b9a))",
+          color: "var(--dsh-accent-ink, #fff)",
           cursor: "pointer",
           font: "inherit",
           fontSize: 12,

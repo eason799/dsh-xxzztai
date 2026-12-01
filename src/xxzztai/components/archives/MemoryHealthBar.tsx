@@ -66,7 +66,7 @@ export function MemoryHealthBar({ novelId, onOpenChapter, onOpenArchive }: Memor
           ) : totalIssues === 0 ? (
             <>
               <ShieldCheck className="size-3.5 shrink-0 text-jade" aria-hidden />
-              <span className="min-w-0 truncate text-jade">{tr("体检通过，没有发现问题")}</span>
+              <span className="min-w-0 truncate text-jade">{tr("体检通过，没有发现问题（只覆盖事实层与合规）")}</span>
             </>
           ) : null}
         </p>
@@ -144,7 +144,7 @@ export function MemoryHealthBar({ novelId, onOpenChapter, onOpenArchive }: Memor
             </div>
           ))}
           {issues.length === 0 ? (
-            <p className="px-2 py-1 text-[11.5px] leading-5 text-jade">{tr("体检通过，没有发现问题")}</p>
+            <p className="px-2 py-1 text-[11.5px] leading-5 text-jade">{tr("体检通过，没有发现问题（只覆盖事实层与合规）")}</p>
           ) : null}
           {passed.length > 0 ? (
             <div className="space-y-0.5 pt-1">

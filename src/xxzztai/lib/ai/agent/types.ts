@@ -95,6 +95,8 @@ export interface AgentRun {
   recap?: boolean;
   needsRecalibration?: boolean;
   incomplete?: number;
+  /** 本轮因步数 / 调用上限结束；前端据此给「继续」入口，而不是让作者无路可走 */
+  limitReached?: boolean;
   stoppedOnValidation?: boolean;
   answering?: boolean;
   references: AgentReference[]; usage: AiUsage; model: string; provider: string;

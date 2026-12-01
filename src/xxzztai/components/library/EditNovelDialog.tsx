@@ -6,7 +6,7 @@ import { Button, Dialog, Input, Select, Textarea } from "@/components/ui/kit";
 import { apiPatch, notifyDataChanged } from "@/lib/client/api";
 import { DEFAULT_STYLE_BASELINE } from "@/lib/defaults";
 import { isValidNovelWordGoal, MAX_NOVEL_WORD_GOAL } from "@/lib/novel-goal";
-import { GENRES, type Novel } from "@/lib/types";
+import { GENRES, NOVEL_STATUS_LABEL, type Novel, type NovelStatus } from "@/lib/types";
 import { getXxzztaiLocale, useT } from "@/lib/i18n";
 import { CoverPicker } from "./CoverPicker";
 
@@ -25,8 +25,15 @@ interface EditForm {
   synopsis: string;
   coverKey: string;
   wordGoal: string;
+  deadline: string;
+  platform: string;
+  targetReader: string;
+  benchmarkBooks: string;
+  updateFreq: string;
+  complianceWords: string;
   styleGuide: string;
   illustrationStyle: string;
+  status: NovelStatus;
 }
 
 const EMPTY_FORM: EditForm = {
@@ -36,9 +43,21 @@ const EMPTY_FORM: EditForm = {
   synopsis: "",
   coverKey: "ink",
   wordGoal: "1000000",
+  deadline: "",
+  platform: "",
+  targetReader: "",
+  benchmarkBooks: "",
+  updateFreq: "",
+  complianceWords: "",
   styleGuide: "",
   illustrationStyle: "",
+  status: "draft",
 };
+
+/** 对标作品在界面里是一行文本（「、」或逗号分隔），落库是 string[]。 */
+function splitList(value: string): string[] {
+  return value.split(/[、,，;；\n]/).map((item) => item.trim()).filter(Boolean);
+}
 
 function formFromNovel(novel: Novel | undefined): EditForm {
   if (!novel) return EMPTY_FORM;
@@ -49,8 +68,15 @@ function formFromNovel(novel: Novel | undefined): EditForm {
     synopsis: novel.synopsis,
     coverKey: novel.coverKey || "ink",
     wordGoal: String(novel.wordGoal),
+    deadline: novel.deadline ?? "",
+    platform: novel.platform ?? "",
+    targetReader: novel.targetReader ?? "",
+    benchmarkBooks: (novel.benchmarkBooks ?? []).join("、"),
+    updateFreq: novel.updateFreq ?? "",
+    complianceWords: (novel.complianceWords ?? []).join("\n"),
     styleGuide: novel.styleGuide ?? "",
     illustrationStyle: novel.illustrationStyle ?? "",
+    status: novel.status,
   };
 }
 
@@ -60,7 +86,7 @@ export function EditNovelDialog({ open, novel, focusField = "title", onClose, on
   const [form, setForm] = React.useState<EditForm>(EMPTY_FORM);
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = React.useState<Partial<Record<"title" | "wordGoal", string>>>({});
+  const [fieldErrors, setFieldErrors] = React.useState<Partial<Record<"title" | "wordGoal" | "deadline", string>>>({});
   const initializedNovelIdRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
@@ -80,11 +106,12 @@ export function EditNovelDialog({ open, novel, focusField = "title", onClose, on
   const update = <K extends keyof EditForm>(key: K, value: EditForm[K]) => {
     setForm((previous) => ({ ...previous, [key]: value }));
     setError(null);
-    if (key === "title" || key === "wordGoal") {
+    if (key === "title" || key === "wordGoal" || key === "deadline") {
       setFieldErrors((previous) => {
         const next = { ...previous };
         if (key === "title") delete next.title;
-        else delete next.wordGoal;
+        else if (key === "wordGoal") delete next.wordGoal;
+        else delete next.deadline;
         return next;
       });
     }
@@ -109,6 +136,11 @@ export function EditNovelDialog({ open, novel, focusField = "title", onClose, on
       });
       return;
     }
+    const deadline = form.deadline.trim();
+    if (deadline && !/^\d{4}-\d{2}-\d{2}$/.test(deadline)) {
+      setFieldErrors({ deadline: tr("日期格式应为 YYYY-MM-DD。") });
+      return;
+    }
     setSaving(true);
     try {
       const updated = await apiPatch<Novel>(`/api/novels/${novel.id}`, {
@@ -118,8 +150,15 @@ export function EditNovelDialog({ open, novel, focusField = "title", onClose, on
         synopsis: form.synopsis.trim(),
         coverKey: form.coverKey,
         wordGoal,
+        deadline,
+        platform: form.platform.trim(),
+        targetReader: form.targetReader.trim(),
+        benchmarkBooks: splitList(form.benchmarkBooks),
+        updateFreq: form.updateFreq.trim(),
+        complianceWords: form.complianceWords.split(/\n/).map((item) => item.trim()).filter(Boolean),
         styleGuide: form.styleGuide,
         illustrationStyle: form.illustrationStyle.trim(),
+        status: form.status,
       });
       notifyDataChanged("novels");
       onSaved(updated);
@@ -180,21 +219,89 @@ export function EditNovelDialog({ open, novel, focusField = "title", onClose, on
             placeholder={tr("出现在封面与书架上")}
           />
         </div>
-        <Input
-          id="novel-word-goal"
-          label={tr("全书目标字数")}
-          hint={tr("0 表示不设置")}
-          type="number"
-          min={0}
-          max={MAX_NOVEL_WORD_GOAL}
-          step={1000}
-          inputMode="numeric"
-          autoFocus={focusField === "wordGoal"}
-          value={form.wordGoal}
-          onChange={(event) => update("wordGoal", event.target.value)}
-          error={fieldErrors.wordGoal}
+        <Select
+          label={tr("作品状态")}
+          value={form.status}
+          onChange={(event) => update("status", event.target.value as NovelStatus)}
+          options={(Object.keys(NOVEL_STATUS_LABEL) as NovelStatus[]).map((value) => ({
+            value,
+            label: tr(NOVEL_STATUS_LABEL[value]),
+          }))}
+          hint={tr("全书每章定稿后自动显示「已完结」，无需手动设置；这里设置的是草稿、连载与归档。")}
         />
+        <div className="grid gap-3.5 sm:grid-cols-2">
+          <Input
+            id="novel-word-goal"
+            label={tr("全书目标字数")}
+            hint={tr("0 表示不设置")}
+            type="number"
+            min={0}
+            max={MAX_NOVEL_WORD_GOAL}
+            step={1000}
+            inputMode="numeric"
+            autoFocus={focusField === "wordGoal"}
+            value={form.wordGoal}
+            onChange={(event) => update("wordGoal", event.target.value)}
+            error={fieldErrors.wordGoal}
+          />
+          <Input
+            label={tr("目标截止日期")}
+            type="date"
+            value={form.deadline}
+            onChange={(event) => update("deadline", event.target.value)}
+            hint={tr("留空表示不设截止，只按目标字数看进度")}
+            error={fieldErrors.deadline}
+          />
+        </div>
         <CoverPicker value={form.coverKey} onChange={(coverKey) => update("coverKey", coverKey)} />
+        <div className="space-y-3.5 rounded-lg border border-line/70 bg-surface-2/40 p-3">
+          <div>
+            <p className="text-[13px] font-medium text-ink-2">{tr("投稿与连载")}</p>
+            <p className="mt-0.5 text-[11px] leading-relaxed text-ink-3">
+              {tr("投稿口径会随上下文注入写作助手：平台尺度、给谁写、对标什么、多久更一次。")}
+            </p>
+          </div>
+          <div className="grid gap-3.5 sm:grid-cols-2">
+            <Input
+              label={tr("投稿平台")}
+              maxLength={40}
+              value={form.platform}
+              onChange={(event) => update("platform", event.target.value)}
+              placeholder={tr("例如：起点中文网 / 番茄小说 / 自有渠道")}
+            />
+            <Input
+              label={tr("更新节奏")}
+              maxLength={40}
+              value={form.updateFreq}
+              onChange={(event) => update("updateFreq", event.target.value)}
+              placeholder={tr("例如：日更 4000 字，周更 5 天")}
+            />
+          </div>
+          <Textarea
+            label={tr("目标读者")}
+            rows={2}
+            maxLength={400}
+            value={form.targetReader}
+            onChange={(event) => update("targetReader", event.target.value)}
+            placeholder={tr("写给谁看：年龄、性别倾向、阅读习惯、雷点")}
+          />
+          <Input
+            label={tr("对标作品")}
+            maxLength={200}
+            value={form.benchmarkBooks}
+            onChange={(event) => update("benchmarkBooks", event.target.value)}
+            hint={tr("用「、」或逗号分隔；给 AI 一个合格线的参照")}
+          />
+          <Textarea
+            label={tr("过审追加词表")}
+            rows={3}
+            maxLength={2000}
+            value={form.complianceWords}
+            onChange={(event) => update("complianceWords", event.target.value)}
+            placeholder={tr("一行一个。平台退稿时回传的词，粘进来就会参与全稿扫描")}
+            hint={tr("只在记忆体检的过审扫描里生效，不写进正文提示词；填了就能在退稿后逐条复盘。")}
+          />
+        </div>
         <Textarea
           label={tr("作品简介")}
           rows={4}

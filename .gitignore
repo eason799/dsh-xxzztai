@@ -5,7 +5,12 @@ node_modules/
 client/styles.generated.css
 src/generated/
 .tmp-test/
-.tmp-proto/
+# 原型与一次性探测脚本（.tmp-proto 里是 120KB 的 app.js 和截图，不该进仓库）
+/.tmp-*/
+/.tmp-*.txt
+# Playwright 产物（浏览器截图、trace、报告）
+/test-results/
+/playwright-report/
 /dist/
 /site-dist/
 /*.tgz

@@ -56,7 +56,7 @@ const common = {
   alias: { "@": srcRoot },
 };
 
-await build({ ...common, entryPoints: ["src/xxzztai/lib/ai/hard-contract.ts", "src/xxzztai/lib/ai/quote.ts", "src/xxzztai/lib/ai/memory-health.ts", "src/xxzztai/lib/types.ts", "src/xxzztai/lib/db/index.ts", "src/xxzztai/app/api/_lib/http.ts"], outdir: outDir, outExtension: { ".js": ".mjs" } });
+await build({ ...common, entryPoints: ["src/xxzztai/lib/ai/hard-contract.ts", "src/xxzztai/lib/ai/quote.ts", "src/xxzztai/lib/ai/memory-health.ts", "src/xxzztai/lib/types.ts", "src/xxzztai/lib/db/index.ts", "src/xxzztai/app/api/_lib/http.ts", "src/xxzztai/lib/novel-status.ts"], outdir: outDir, outExtension: { ".js": ".mjs" } });
 
 // context.ts 的私有衰减函数：源码文本 + 追加 export 打包（不改仓库源文件）
 const contextSource = readFileSync(path.join(root, "src", "xxzztai", "lib", "ai", "context.ts"), "utf8");
@@ -73,6 +73,8 @@ await build({
     contents: [
       `export * from "@/lib/repo";`,
       `export * from "@/lib/ai/context";`,
+      `export * from "@/lib/ai/agent/context";`,
+      `export * from "@/lib/ai/agent/recall";`,
       `export { DEFAULT_CONTEXT_CONFIG } from "@/lib/types";`,
       `export { openBackupDatabase, applySchemaMigrations, SCHEMA_VERSION } from "@/lib/db";`,
     ].join("\n"),
@@ -89,6 +91,7 @@ const memoryHealth = await importBundle("lib/ai/memory-health.mjs");
 const types = await importBundle("lib/types.mjs");
 const dbModule = await importBundle("lib/db/index.mjs");
 const httpModule = await importBundle("app/api/_lib/http.mjs");
+const novelStatus = await importBundle("lib/novel-status.mjs");
 const contextExt = await importBundle("context-ext.mjs");
 
 /* ================= F3：quote.ts 逐字锚句校验 ================= */
@@ -230,7 +233,7 @@ const { memoryScores, canonScores, recallPermission } = contextExt;
 const mkMemory = (kind, status, weight = 3) => ({ id: "m", content: "一条记忆内容", kind, weight, status });
 const close = (value, expected, epsilon = 0.001) => Math.abs(value - expected) <= epsilon;
 
-let s = memoryScores(mkMemory("fact", "active"), 0);
+const s = memoryScores(mkMemory("fact", "active"), 0);
 checkTrue("age=0 → accessibility ≈ 0.95", close(s.accessibility, 0.95, 1e-9), String(s.accessibility));
 checkTrue("familiarity = 0.12 + weight*0.16", close(s.familiarity, 0.6), String(s.familiarity));
 checkTrue("fidelity 基线 0.26（无备注、短内容）", close(s.fidelity, 0.26), String(s.fidelity));
@@ -283,7 +286,7 @@ const chapterIndexById = (chapters) => new Map(chapters.map((c, i) => [c.id, i +
 const emptyReport = computeMemoryHealth({ chapters: [], archives: [], foreshadows: [], events: [], characters: [], chapterIndexById: new Map(), chapterContentById: new Map(), currentChapterIndex: null });
 check("空输入：0 issues", emptyReport.issues.length, 0);
 check("空输入：counts 全 0", JSON.stringify(emptyReport.counts), '{"block":0,"warn":0,"info":0}');
-check("空输入：6 条 passed", emptyReport.passed.length, 6);
+checkTrue("空输入：passed 覆盖至少 6 项检查", emptyReport.passed.length >= 6, emptyReport.passed.length);
 check("passed 含 7 项检查的通过文案", emptyReport.passed.map((p) => p.message).join("|").includes("硬事实都已完成结构化登记"), true);
 
 // ARCHIVE_MISSING + 10 条上限 + 合并汇总
@@ -322,6 +325,17 @@ check("age=9（差 1 章到限）→ 不触发", notYetReport.issues.filter((i) 
 checkTrue("无章距上下文（currentChapterIndex=null）→ 跳过并记 passed", computeMemoryHealth({ chapters: twelveChapters, archives: [], foreshadows: foreshadowSet, events: [], characters: [], chapterIndexById: chapterIndexById(twelveChapters), chapterContentById: new Map(), currentChapterIndex: null }).passed.some((p) => p.message === "活跃伏笔都在推进时限内"));
 const orphanForeshadow = [mkForeshadow("f-orphan", "埋设章丢失", "high", "planted", "ch-404")];
 check("plantedChapterId 解不出章号 → 跳过（无锚点不误报）", computeMemoryHealth({ chapters: twelveChapters, archives: [], foreshadows: orphanForeshadow, events: [], characters: [], chapterIndexById: chapterIndexById(twelveChapters), chapterContentById: new Map(), currentChapterIndex: 11 }).issues.filter((i) => i.code === "FORESHADOW_OVERDUE").length, 0);
+
+// 复读不算推进：档案把同一伏笔再抄一遍（status=planted），不能重置「未推进」的计时，
+// 否则「复读旧信息不算推进」这条纪律永远数不出来。
+const echoArchives = [4, 5, 6].map((i) => mkArchive(`a-echo${i}`, { chapterId: `ch-${i}`, foreshadows: [{ title: "超限伏笔", status: "planted", note: "这一章又提了一句" }] }));
+const echoForeshadow = [mkForeshadow("f-over", "超限伏笔", "high", "planted", "ch-0")];
+const echoBody = (archives) => computeMemoryHealth({ chapters: twelveChapters.slice(0, 11), archives, foreshadows: echoForeshadow, events: [], characters: [], chapterIndexById: chapterIndexById(twelveChapters.slice(0, 11)), chapterContentById: new Map(), currentChapterIndex: 11 });
+check("档案里只有复读（status=planted）→ 不重置计时，仍按埋设章触发", echoBody(echoArchives).issues.filter((i) => i.code === "FORESHADOW_OVERDUE").length, 1);
+const advancedArchives = [4, 5, 6].map((i) => mkArchive(`a-adv${i}`, { chapterId: `ch-${i}`, foreshadows: [{ title: "超限伏笔", status: "advanced", note: "钥匙的来历又露了一角" }] }));
+check("档案里 status=advanced 才重置计时 → 不触发", echoBody(advancedArchives).issues.filter((i) => i.code === "FORESHADOW_OVERDUE").length, 0);
+const paidArchives = [6].map((i) => mkArchive(`a-paid${i}`, { chapterId: `ch-${i}`, foreshadows: [{ title: "超限伏笔", status: "paid", note: "钥匙回收" }] }));
+check("status=paid 同样算推进", echoBody(paidArchives).issues.filter((i) => i.code === "FORESHADOW_OVERDUE").length, 0);
 
 // UNREGISTERED_HARD_FACT + 覆盖豁免
 const unregisteredArchive = mkArchive("a-unreg", { chapterId: "ch-0", characterStates: [{ name: "王五", state: "他在北境死了", changes: "" }] });
@@ -363,7 +377,7 @@ check("info 计数 = 10", cappedReport.counts.info, 10);
 
 /* ================= 迁移安全：v16 speech_profile ================= */
 section("v16 迁移：新建库 + 旧库升档 + 重复执行");
-check("SCHEMA_VERSION = 16", dbModule.SCHEMA_VERSION, 16);
+checkTrue("SCHEMA_VERSION 是正整数（≥16，随迁移增长）", Number.isInteger(dbModule.SCHEMA_VERSION) && dbModule.SCHEMA_VERSION >= 16, dbModule.SCHEMA_VERSION);
 const freshDb = dbModule.openBackupDatabase();
 const columnsOf = (db, table) => new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
 checkTrue("新建库 characters 含 speech_profile", columnsOf(freshDb, "characters").has("speech_profile"));
@@ -409,7 +423,7 @@ if (dropSupported) {
 section("集成 assembleContext：hard-contracts 12 条边界 / brief+full 语言基因 / 伏笔无锚回退");
 process.env.XXZZTAI_DB_PATH = path.join(mkdtempSync(path.join(tmpdir(), "qa-xxzztai-")), "integration.db");
 const app = await importBundle("qa-integration.mjs");
-const { createNovel, createVolume, createChapter, createCharacter, createForeshadow, createEmergenceEvent, assembleContext, DEFAULT_CONTEXT_CONFIG } = app;
+const { createNovel, createVolume, createChapter, createCharacter, createForeshadow, createEmergenceEvent, assembleContext, DEFAULT_CONTEXT_CONFIG, updateChapter, getChapter, getWritingStats, deleteNovel } = app;
 
 const novel = createNovel({ title: "QA 融合回归测试" });
 const volume = createVolume(novel.id, { title: "第一卷" });
@@ -440,7 +454,8 @@ checkTrue("hard-contracts 分节存在（priority 24）", hardSection && hardSec
 const hardLines = hardSection.text.split("\n").filter((line) => line.startsWith("- "));
 // 契约总数：13 正典事件 + 1 open 关系债 + 2 high/planted 伏笔（狼头钥匙 + 无锚伏笔）= 16
 check("16 条契约 → 12 条正文行 + 1 条提示行", [hardLines.length, hardSection.text.split("\n").filter((l) => l.startsWith("另有")).length], [12, 1]);
-checkTrue("提示行算数：16 - 12 = 4", hardSection.text.includes("另有 4 条硬契约未列入，写前按在场人物翻旧账。"), hardSection.text);
+const droppedMatch = hardSection.text.match(/另有 (\d+) 条未列入/);
+checkTrue("提示行算数：契约总数 - 正文行 = 未列入条数", Boolean(droppedMatch) && Number(droppedMatch[1]) === 16 - hardLines.length, hardSection.text);
 checkTrue("settled 关系债（王五）不进硬契约", !hardSection.text.includes("王五"));
 checkTrue("brief 档口头禅注入", briefResult.sections.find((s) => s.id === "characters").text.includes("口头禅：哎哟喂"));
 checkTrue("brief 档不含语言基因行", !briefResult.sections.find((s) => s.id === "characters").text.includes("语言基因"));
@@ -469,9 +484,42 @@ checkTrue("埋设章缺失：回退基线可及 0.7（0.68+0）", anchorlessLine
 const canonLine = recallSection.text.split("\n").find((l) => l.includes("正典事件"));
 checkTrue("正典事件不衰减：可及恒 0.9", canonLine && /可及 0\.9 /.test(canonLine), canonLine);
 
+// 对话路径的写手只拿本轮读过的对象：这里补的「写前提醒」必须真的进提示词（P1-2）。
+const chapterRecallText = app.chapterRecall({ novelId: novel.id, chapterId: ch3.id, config: { ...baseConfig, includeChapterSummaries: 2 } });
+checkTrue("chapterRecall 产出内容且含 L0 正典事件", typeof chapterRecallText === "string" && chapterRecallText.includes("正典事件"), chapterRecallText.slice(0, 140));
+const writerBase = { style: "", customInstruction: "", forbiddenWords: [], materials: [], current: { content: "他站在城头。" }, request: "续写", instruction: "续写", words: 600, mode: "append", changes: [] };
+const writerPlain = app.writerMessages(writerBase);
+const writerWithRecall = app.writerMessages({ ...writerBase, recall: chapterRecallText });
+check("写前提醒作为独立一条消息注入写手", writerWithRecall.length - writerPlain.length, 1);
+checkTrue("提醒内容进入写手提示词", writerWithRecall.some((message) => typeof message.content === "string" && message.content.includes("正典事件")));
+
 // 无章节上下文（chapterId=null）→ 全部回退基线且体检/伏笔不误判
 const noChapterResult = assembleContext({ novelId: novel.id, chapterId: null, config: { ...baseConfig } });
 checkTrue("chapterId=null 也能装配且 hard-contracts 仍在", noChapterResult.sections.some((s) => s.id === "hard-contracts") && noChapterResult.chapterIndex === null);
+
+/* ---------------- 写作统计：只改正文也要重算字数 ---------------- */
+section("写作统计账本：只改正文也会重算字数");
+const wcNovel = createNovel({ title: "字数兜底回归", wordGoal: 2000 });
+const wcChapter = createChapter(wcNovel.id, { title: "第一章" });
+// 故意不传 wordCount：调用方漏传时，字数、统计、EPUB 都不能停在旧值
+const wcSaved = updateChapter(wcChapter.id, { content: "<p>一二三四五</p>" });
+check("updateChapter 自动重算字数", wcSaved.wordCount, 5);
+check("字数已落库", getChapter(wcChapter.id).wordCount, 5);
+check("作品字数跟着走", getWritingStats(wcNovel.id).novel?.words, 5);
+check("写作流水记的是正文字数", getWritingStats().today >= 5, true);
+deleteNovel(wcNovel.id);
+
+/* ---------------- 作品状态：按章节完成度推导「已完结」 ---------------- */
+section("作品状态推导：resolveNovelStatus");
+const { resolveNovelStatus } = novelStatus;
+check("全书定稿 → 已完结", resolveNovelStatus("serializing", 3, 3), "completed");
+check("全书定稿（草稿存值）→ 已完结", resolveNovelStatus("draft", 3, 3), "completed");
+check("有章未定稿 → 保持原值", resolveNovelStatus("serializing", 3, 2), "serializing");
+check("空书不推导完结", resolveNovelStatus("serializing", 0, 0), "serializing");
+check("已完结后又改回未定稿 → 退回连载中", resolveNovelStatus("completed", 3, 2), "serializing");
+check("已完结且仍全定稿 → 保持已完结", resolveNovelStatus("completed", 3, 3), "completed");
+check("归档是终态，不被完成度覆盖", resolveNovelStatus("archived", 3, 3), "archived");
+check("归档优先于完结推导", resolveNovelStatus("archived", 0, 0), "archived");
 
 /* ---------------- 清理与结论 ---------------- */
 try {

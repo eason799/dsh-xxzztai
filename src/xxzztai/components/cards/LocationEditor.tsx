@@ -269,7 +269,7 @@ export function LocationEditor({
   const body = (
     <>
       <CardEditorDocument key={`${open}:${savedId ?? "new"}`}>
-        <CardEditorHero kind="地点" value={draft.name} onChange={(value) => update("name", value)} subtitle={subtitle} actions={<Button variant="ghost" size="sm" className="font-semibold text-[#315b80] hover:bg-[#315b80]/[0.07] hover:text-[#20496e] dark:text-[#9dc4e7] dark:hover:bg-[#9dc4e7]/10 dark:hover:text-[#c1dbee]" icon={<Sparkles className="size-3.5" />} onClick={openAssistant}>{tr("AI 助手")}</Button>} />
+        <CardEditorHero kind="地点" value={draft.name} onChange={(value) => update("name", value)} subtitle={subtitle} actions={<Button variant="ghost" size="sm" className="font-semibold text-accent hover:bg-accent/[0.07] hover:text-accent-hover dark:text-accent dark:hover:bg-accent/10 dark:hover:text-accent-hover" icon={<Sparkles className="size-3.5" />} onClick={openAssistant}>{tr("AI 助手")}</Button>} />
         <ModelKeyHint />
 
         <EditorSection title="这是哪里" hint={tr("先定层级和归属。大洲、国家、城市、屋子、路都可以。重要的地点会优先进入 AI 上下文。")}>

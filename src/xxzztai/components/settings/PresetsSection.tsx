@@ -186,11 +186,21 @@ export function PresetsSection({ novelId }: PresetsSectionProps) {
       <PresetDialog
         open={dialogOpen}
         preset={editing}
+        existingNames={items.map((item) => item.name)}
         onClose={() => setDialogOpen(false)}
-        onSaved={() => {
+        onSaved={(_preset, copied) => {
           setDialogOpen(false);
+          // 复制完还停在内置页签，用户看不到新副本；切到自定义列表让它一眼可见。
+          if (copied) setFilter("custom");
           void presetsApi.refresh();
-          toast({ title: editing ? tr("已更新预设") : tr("已创建预设"), tone: "success" });
+          toast({
+            title: copied
+              ? tr("已复制为自定义预设")
+              : editing && !editing.isBuiltin
+                ? tr("已更新预设")
+                : tr("已创建预设"),
+            tone: "success",
+          });
         }}
       />
 

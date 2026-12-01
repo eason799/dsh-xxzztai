@@ -1,7 +1,7 @@
 import { bad, handle, notFound, ok } from "@/lib/api-utils";
 import * as repo from "@/lib/repo";
 import type { Character } from "@/lib/types";
-import { CHARACTER_ROLES, invalidCognition, invalidDebts, invalidMemories, invalidSpeechProfile, isObject, pickEnum, pickFields, readBody, type FieldSpec } from "@/app/api/_lib/http";
+import { CHARACTER_ROLES, CHARACTER_STATUSES, invalidCognition, invalidDebts, invalidMemories, invalidSpeechProfile, isObject, pickEnum, pickFields, readBody, type FieldSpec } from "@/app/api/_lib/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,6 +15,7 @@ const CHARACTER_FIELDS: FieldSpec = {
   identity: "str",
   appearance: "str",
   personality: "str",
+  redLines: "str[]",
   goals: "str",
   secrets: "str",
   arc: "str",
@@ -22,6 +23,8 @@ const CHARACTER_FIELDS: FieldSpec = {
   speechProfile: "json",
   relations: "json",
   currentState: "str",
+  status: "str",
+  location: "str",
   selfNarrative: "str",
   fear: "str",
   obsession: "str",
@@ -59,6 +62,8 @@ export const PATCH = handle<{ id: string }>(async (request, { params }) => {
   const patch = pickFields<Character>(body, CHARACTER_FIELDS);
   const role = pickEnum(body, "role", CHARACTER_ROLES, "角色定位");
   if (role) patch.role = role;
+  const status = pickEnum(body, "status", CHARACTER_STATUSES, "角色状态");
+  if (status) patch.status = status;
   if (typeof patch.name === "string") {
     patch.name = patch.name.trim();
     if (!patch.name) return bad("角色名不能为空");

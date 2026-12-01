@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Archive, Download, Package, Pencil, Target } from "lucide-react";
+import { ArrowLeft, Archive, Download, FileDown, Package, Pencil, Target } from "lucide-react";
 import AppShell from "@/components/layout/AppShell";
 import { Badge, Button, Card, Progress, Skeleton, useToast } from "@/components/ui/kit";
 import { useApi, useDataChanged } from "@/lib/client/api";
@@ -14,10 +14,11 @@ import {
   type Novel,
   type StoryArchive,
   type Volume,
+  type WritingStats,
 } from "@/lib/types";
 import { resolveCoverStyle } from "@/lib/cover";
 import { useT } from "@/lib/i18n";
-import { formatRelativeTime, formatWords } from "@/lib/ui/cn";
+import { formatRelativeTime, formatWords, formatWordsExact } from "@/lib/ui/cn";
 import { EditNovelDialog } from "@/components/library/EditNovelDialog";
 import { StyleProfileCard } from "@/components/library/StyleProfileCard";
 import { TimelineCard } from "@/components/timeline/TimelinePanel";
@@ -29,6 +30,7 @@ import {
   QuickLinks,
   RecentChaptersCard,
   VolumeProgressCard,
+  PlanReminders,
   type ChapterEntry,
 } from "@/components/library/OverviewSections";
 
@@ -54,16 +56,20 @@ export default function NovelOverviewPage() {
     novelId ? `/api/archives?novelId=${encodeURIComponent(novelId)}` : null,
   );
   const statsApi = useApi<DashboardStats>("/api/stats");
+  const writingApi = useApi<WritingStats>(novelId ? `/api/stats/writing?novelId=${encodeURIComponent(novelId)}` : null);
+  const plan = writingApi.data?.plan ?? null;
   const [editOpen, setEditOpen] = React.useState(false);
   const [focusWordGoal, setFocusWordGoal] = React.useState(false);
   const [exporting, setExporting] = React.useState(false);
   const [exportingZip, setExportingZip] = React.useState(false);
+  const [exportingEpub, setExportingEpub] = React.useState(false);
 
   useDataChanged(
     () => {
       void novelApi.refresh();
       void treeApi.refresh();
       void archivesApi.refresh();
+      void writingApi.refresh();
     },
     ["novels", "chapters", "archives"],
   );
@@ -189,6 +195,24 @@ export default function NovelOverviewPage() {
     }
   };
 
+  /** 导出 EPUB：目录、卷页、章节和插图都在一个文件里，导进阅读器就能翻 */
+  const exportBookEpub = async () => {
+    if (exportingEpub) return;
+    setExportingEpub(true);
+    try {
+      const { filename } = await saveNovelExport(novel.id, { format: "epub", scope: "book", title: novel.title });
+      toast({ title: tr("已导出《{title}》", { title: novel.title }), description: filename, tone: "success" });
+    } catch (cause) {
+      toast({
+        title: tr("导出失败"),
+        description: cause instanceof Error ? cause.message : tr("请稍后再试。"),
+        tone: "error",
+      });
+    } finally {
+      setExportingEpub(false);
+    }
+  };
+
   return (
     <AppShell novelId={novelId} active="overview">
       <div className="mx-auto w-full max-w-6xl space-y-4 px-4 py-6 md:px-8">
@@ -257,6 +281,15 @@ export default function NovelOverviewPage() {
               >
                 {tr("导出含插图 ZIP")}
               </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<FileDown className="size-3.5" />}
+                loading={exportingEpub}
+                onClick={() => void exportBookEpub()}
+              >
+                {tr("导出 EPUB")}
+              </Button>
             </div>
           </div>
         </section>
@@ -297,7 +330,12 @@ export default function NovelOverviewPage() {
 
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="space-y-4">
-            <VolumeProgressCard volumes={volumes} looseChapters={looseChapters} editorBase={editorBase} />
+            <VolumeProgressCard
+              volumes={volumes}
+              looseChapters={looseChapters}
+              editorBase={editorBase}
+              forecast={writingApi.data?.novel ?? null}
+            />
             <RecentChaptersCard chapters={chapterEntries.slice(0, 6)} editorBase={editorBase} />
           </div>
 
@@ -325,10 +363,22 @@ export default function NovelOverviewPage() {
                   </Button>
                 </div>
               </div>
-              <Progress value={goalPercent} max={100} tone="gold" className="mt-2.5" />
+              <div className="relative mt-2.5">
+                <Progress value={goalPercent} max={100} tone="gold" />
+                {plan?.expectedWords != null && wordGoal > 0 ? (
+                  <span
+                    title={tr("计划线")}
+                    aria-hidden
+                    className="absolute top-1/2 h-3.5 w-[2px] -translate-y-1/2 rounded-full bg-ink-3/80"
+                    style={{ left: `${Math.min(100, Math.max(0, Math.round((plan.expectedWords / wordGoal) * 100)))}%` }}
+                  />
+                ) : null}
+              </div>
               <p className="mt-2 text-[10.5px] text-ink-3">
                 {wordGoal > 0 ? tr("{current} / {goal} 字", { current: formatWords(totalWords), goal: formatWords(wordGoal) }) : tr("尚未设置目标字数（在编辑信息里补充）")}
+                {plan?.expectedWords != null ? tr(" · 今天应写到 {words} 字", { words: formatWords(plan.expectedWords) }) : ""}
               </p>
+              <PlanReminders plan={plan} />
               <dl className="mt-3 space-y-1.5 border-t border-line pt-3 text-[11px]">
                 <div className="flex justify-between gap-2">
                   <dt className="text-ink-3">{tr("开始创作")}</dt>
@@ -342,6 +392,47 @@ export default function NovelOverviewPage() {
                   <dt className="text-ink-3">{tr("平均章长")}</dt>
                   <dd className="text-ink-2">
                     {chapterCount > 0 ? tr("{words} 字", { words: formatWords(Math.round(totalWords / chapterCount)) }) : "—"}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-ink-3">{tr("截止日期")}</dt>
+                  <dd className="max-w-[62%] text-right text-ink-2">
+                    {plan?.deadline
+                      ? plan.daysLeft != null
+                        ? `${plan.deadline} · ${plan.daysLeft >= 0 ? tr("还剩 {days} 天", { days: plan.daysLeft }) : tr("已过 {days} 天", { days: -plan.daysLeft })}`
+                        : plan.deadline
+                      : tr("未设置")}
+                  </dd>
+                </div>
+                {plan?.perDayNeeded != null && plan.perDayNeeded > 0 ? (
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-ink-3">{tr("每天需写")}</dt>
+                    <dd className="text-ink-2">{tr("{words} 字/天", { words: formatWordsExact(plan.perDayNeeded) })}</dd>
+                  </div>
+                ) : null}
+                <div className="flex justify-between gap-2">
+                  <dt className="text-ink-3">{tr("近 7 天日均")}</dt>
+                  <dd className="text-ink-2">
+                    {(plan?.pace7 ?? writingApi.data?.pace7 ?? 0) > 0
+                      ? tr("{words} 字/天", { words: formatWords(plan?.pace7 ?? writingApi.data?.pace7 ?? 0) })
+                      : tr("暂无记录")}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-ink-3">{tr("预计完成")}</dt>
+                  <dd className="max-w-[60%] text-right text-ink-2">
+                    {writingApi.data?.novel?.etaDate && writingApi.data.novel.etaDays != null
+                      ? tr("{date} · 还需 {days} 天", {
+                          date: writingApi.data.novel.etaDate,
+                          days: writingApi.data.novel.etaDays,
+                        })
+                      : tr("暂无预估")}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-ink-3">{tr("未动笔章节")}</dt>
+                  <dd className="text-ink-2">
+                    {writingApi.data?.novel ? tr("{count} 章", { count: writingApi.data.novel.openChapters }) : "—"}
                   </dd>
                 </div>
               </dl>

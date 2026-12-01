@@ -92,6 +92,7 @@ export function IconButton({ label, active, size = "md", className, children, ..
       className={cn(
         "inline-flex items-center justify-center rounded-md border border-transparent transition-all duration-200",
         "text-ink-2 hover:bg-surface-2 hover:text-ink",
+        "disabled:cursor-not-allowed disabled:pointer-events-none disabled:opacity-40",
         size === "sm" && "size-7",
         size === "md" && "size-8",
         size === "lg" && "size-10",
@@ -399,12 +400,17 @@ export interface SwitchProps {
 }
 
 export function Switch({ checked, onChange, label, hint, disabled, "aria-label": ariaLabel }: SwitchProps) {
+  // 开关本体是 <button role="switch">，旁边的文字在兄弟节点里，不会自动成为可访问名称。
+  // 有 label 时用 aria-labelledby 指过去；只给了字符串才用 aria-label。
+  const labelId = React.useId();
+  const accessibleName = ariaLabel ?? (typeof label === "string" ? label : undefined);
   return (
     <label className={cn("flex cursor-pointer items-start gap-3", disabled && "cursor-not-allowed opacity-60")}>
       <button
         type="button"
         role="switch"
-        aria-label={ariaLabel}
+        aria-label={accessibleName}
+        aria-labelledby={!accessibleName && label ? labelId : undefined}
         aria-checked={checked}
         disabled={disabled}
         onClick={() => onChange(!checked)}
@@ -423,7 +429,7 @@ export function Switch({ checked, onChange, label, hint, disabled, "aria-label":
       </button>
       {(label || hint) && (
         <span className="min-w-0">
-          {label ? <span className="block text-sm text-ink">{label}</span> : null}
+          {label ? <span id={labelId} className="block text-sm text-ink">{label}</span> : null}
           {hint ? <span className="mt-0.5 block text-xs leading-relaxed text-ink-3">{hint}</span> : null}
         </span>
       )}
@@ -625,6 +631,7 @@ export function Segmented({
           <button
             key={opt.value}
             type="button"
+            aria-pressed={active}
             onClick={() => onChange(opt.value)}
             className={cn(
               "inline-flex items-center gap-1.5 rounded-sm font-medium transition-all duration-150",
@@ -727,6 +734,50 @@ export function useOverlayEscape(ref: React.RefObject<HTMLElement | null>, open:
   }, [ref, open, onClose]);
 }
 
+/**
+ * 把焦点圈在浮层里：打开时聚焦第一个可交互元素，Tab / Shift+Tab 在首尾之间循环，
+ * 关闭后把焦点还给打开它的那个元素。
+ *
+ * 不加这段的话，键盘用户 Tab 几下就跑到了浮层背后的页面上，
+ * 而浮层还盖在上面——看着像「按了没反应」。
+ */
+export function useOverlayFocusTrap(ref: React.RefObject<HTMLElement | null>, open: boolean) {
+  React.useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusables = (): HTMLElement[] => {
+      const node = ref.current;
+      if (!node) return [];
+      return [...node.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      )].filter((item) => item.getClientRects().length > 0 && item.getAttribute("aria-hidden") !== "true");
+    };
+    // 等一帧：动画起始时元素可能还没布局，量不到可聚焦元素。
+    const timer = window.setTimeout(() => {
+      const first = focusables()[0];
+      first?.focus({ preventScroll: true });
+    }, 0);
+    const handler = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || event.defaultPrevented) return;
+      if (frontOverlay() !== ref.current) return;
+      const items = focusables();
+      if (!items.length) return;
+      const active = document.activeElement as HTMLElement | null;
+      const index = active ? items.indexOf(active) : -1;
+      const next = event.shiftKey ? (index <= 0 ? items.length - 1 : index - 1) : (index === -1 || index === items.length - 1 ? 0 : index + 1);
+      event.preventDefault();
+      items[next]?.focus({ preventScroll: true });
+    };
+    document.addEventListener("keydown", handler);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("keydown", handler);
+      // 归还焦点：只在原元素还在文档里时做，避免把焦点丢给已卸载的节点。
+      if (previous && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, [ref, open]);
+}
+
 function Overlay({ open, children, onClose, align = "center", layer = "modal" }: {
   open: boolean;
   children: React.ReactNode;
@@ -737,6 +788,7 @@ function Overlay({ open, children, onClose, align = "center", layer = "modal" }:
   const ref = React.useRef<HTMLDivElement>(null);
   const { present, ...motion } = useOverlayMotion(open, ref);
   useOverlayEscape(ref, open, onClose);
+  useOverlayFocusTrap(ref, open);
   const bounds = useXxzztaiPanelBounds(open);
   if (!present) return null;
   const boundsStyle: React.CSSProperties | undefined = bounds
@@ -863,12 +915,14 @@ export function Sheet({
 }) {
   const tr = useT();
   const mounted = useMounted();
+  const titleId = React.useId();
   if (!mounted) return null;
   return (
     <Overlay open={open} onClose={onClose} align={side} layer={layer}>
       <div
         role="dialog"
         aria-modal="true"
+        aria-labelledby={title ? titleId : undefined}
         data-xz-drawer-side={side}
         className={cn(
           "xz-drawer-motion flex h-full w-full flex-col bg-surface shadow-float",
@@ -877,7 +931,7 @@ export function Sheet({
         style={{ maxWidth: typeof width === "number" ? `${width}px` : width }}
       >
         <div className="flex items-center justify-between gap-4 border-b border-line px-4 py-3">
-          <h2 className="text-[14px] font-semibold text-ink">{title}</h2>
+          <h2 id={titleId} className="text-[14px] font-semibold text-ink">{title}</h2>
           <IconButton label={tr("关闭")} onClick={onClose} size="sm">
             <X className="size-4" />
           </IconButton>

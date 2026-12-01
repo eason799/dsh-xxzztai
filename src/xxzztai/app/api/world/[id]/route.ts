@@ -44,6 +44,15 @@ export const PATCH = handle<{ id: string }>(async (request, { params }) => {
     if (patch.parentId !== null) {
       const parent = repo.getWorld(patch.parentId);
       if (!parent || parent.novelId !== current.novelId) return bad("父级设定不存在或不属于该作品");
+      // 沿父链向上走：A→B 之后再给 B 设 parent=A 就是环，读侧虽然能兜底，
+      // 但新写入不该继续制造环（与地点侧 locationParentError 同一规则）。
+      const chain = new Set<string>();
+      let cursor: WorldSetting | undefined = parent;
+      while (cursor) {
+        if (cursor.id === params.id || chain.has(cursor.id)) return bad("父级设定形成循环");
+        chain.add(cursor.id);
+        cursor = cursor.parentId ? repo.getWorld(cursor.parentId) : undefined;
+      }
     }
   }
   if (Object.keys(patch).length === 0) return bad("没有可更新的字段");

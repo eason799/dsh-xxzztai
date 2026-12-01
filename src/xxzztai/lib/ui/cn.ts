@@ -6,19 +6,11 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-/** 中文字数统计：汉字 + 英文单词 + 数字串，忽略空白与标点 */
-export function countWords(text: string): number {
-  if (!text) return 0;
-  const cleaned = text
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;|&#160;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">");
-  const cjk = cleaned.match(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g)?.length ?? 0;
-  const latin = cleaned.match(/[A-Za-z0-9]+/g)?.length ?? 0;
-  return cjk + latin;
-}
+/**
+ * 字数口径统一在 `lib/text/count.ts`（含标点，见那里的注释）。
+ * 这里只做转出，让客户端组件不必改 import 路径；新代码请直接从 `@/lib/text/count` 取。
+ */
+export { countChars, countWords } from "@/lib/text/count";
 
 export function formatWords(n: number): string {
   if (!Number.isFinite(n)) return "0";

@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto"
-import { closeSync, openSync, unlinkSync } from "node:fs"
+import { closeSync, openSync, readFileSync, unlinkSync } from "node:fs"
 import path from "node:path"
 import { DatabaseSync, type SQLInputValue } from "node:sqlite"
 import { ApiError } from "@/lib/api-utils"
+import { baseUrlError } from "@/lib/ai/provider"
 import type { BackupImportResult, BackupPreferences, BackupPreview } from "@/lib/backup-format"
 import type { AgentRun } from "@/lib/ai/agent/types"
 import type { AiAction } from "@/lib/types"
 import { uid } from "@/lib/ui/cn"
+import { illustrationsDir, pruneIllustrationFiles, sniffImageMime, writeIllustrationFileSync } from "@/lib/illustrations/storage"
 import { applySchemaMigrations, getDb, getDbPath, openBackupDatabase, SCHEMA_VERSION, tx, type DB } from "./index"
 import { invalidBackup } from "./backup-file"
 import { remapId, restoreActions, restoreAgentRun, restoreRelations } from "./backup-references"
@@ -17,11 +19,16 @@ type Row = Record<string, Cell>
 type Rows = Record<Table, Row[]>
 type Column = { name: string; type: "TEXT" | "INTEGER" | "REAL"; pk: number; notnull: number }
 
+// 单张图上限 8MB、合计上限 24MB：base64 之后 +gzip 大致还原成原尺寸，
+// 再大就会撞上 MAX_BACKUP_FILE（31MB），那时提示分批导出更诚实。
+const maxImageFileBytes = 8 * 1024 * 1024
+const maxEmbeddedImagesBytes = 24 * 1024 * 1024
+
 // Parent tables precede dependents. Book scope follows the owning novel even for chat messages.
 const tables = [
-  "novels", "volumes", "chapters", "chapter_versions", "novel_outlines", "volume_outlines", "chapter_blueprints",
+  "novels", "novel_word_snapshots", "volumes", "chapters", "illustrations", "chapter_versions", "novel_outlines", "volume_outlines", "chapter_blueprints",
   "characters", "world_settings", "locations", "foreshadows", "world_axioms", "emergence_anchors", "emergence_runs", "emergence_events",
-  "story_archives", "story_timelines", "world_snapshots", "chat_sessions", "chat_messages", "prompt_presets", "ai_logs", "agent_runs", "codex_order",
+  "story_archives", "setting_assertions", "item_ledger", "chapter_seals", "story_timelines", "world_snapshots", "reader_snapshots", "chat_sessions", "chat_messages", "prompt_presets", "ai_logs", "agent_runs", "codex_order",
   "memory_revisions", "memory_artifacts",
   "providers", "app_settings", "word_snapshots",
 ] as const
@@ -36,6 +43,8 @@ interface Snapshot {
   includesKeys: boolean
   preferences: BackupPreferences
   rows: Rows
+  /** 插图二进制，键是 illustrations.file_name，值是 base64。老备份没有这个键。 */
+  files?: Record<string, string>
 }
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -46,8 +55,60 @@ function columns(db: DB, table: Table): Column[] {
   return db.prepare(`PRAGMA table_info(${table})`).all() as unknown as Column[]
 }
 
-function collect(db: DB, novelIds: string[] | null, includesKeys: boolean): Rows {
-  const ids = novelIds === null ? [] : [JSON.stringify(novelIds)]
+function withoutImageKey(value: unknown): unknown {
+  if (typeof value !== "string" || !value.includes("apiKey")) return value
+  try {
+    const parsed = JSON.parse(value) as { image?: Record<string, unknown> } | null
+    if (!parsed || typeof parsed !== "object" || !parsed.image || typeof parsed.image !== "object") return value
+    if (!parsed.image.apiKey) return value
+    return JSON.stringify({ ...parsed, image: { ...parsed.image, apiKey: "" } })
+  } catch {
+    return value
+  }
+}
+
+/** 备份里的 app_settings 是否还带着明文图像 Key。 */
+function hasImageKey(value: unknown): boolean {
+  if (typeof value !== "string" || !value.includes("apiKey")) return false
+  try {
+    const parsed = JSON.parse(value) as { image?: Record<string, unknown> } | null
+    const key = parsed && typeof parsed === "object" ? parsed.image?.apiKey : undefined
+    return typeof key === "string" && key.trim().length > 0
+  } catch {
+    return false
+  }
+}
+
+/** 备份里的 app_settings 是否带着非 http(s) 的图像服务地址（同样会被服务端 fetch）。 */
+function settingsBaseUrlError(value: unknown): string | null {
+  if (typeof value !== "string" || !value.includes("baseUrl")) return null
+  try {
+    const parsed = JSON.parse(value) as { image?: Record<string, unknown> } | null
+    return parsed && typeof parsed === "object" ? baseUrlError(parsed.image?.baseUrl) : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 恢复不设密码的备份时，若备份里的图像服务与本机现用的一致，
+ * 就把本机已有的 Key 填回去，免得恢复一次就得重填密钥（与 providers 的处理对称）。
+ */
+function withRestoredImageKey(value: unknown, current: unknown): unknown {
+  if (typeof value !== "string" || typeof current !== "string") return withoutImageKey(value)
+  try {
+    const next = JSON.parse(value) as { image?: Record<string, unknown> } | null
+    const previous = JSON.parse(current) as { image?: Record<string, unknown> } | null
+    if (!next?.image || !previous?.image) return withoutImageKey(value)
+    const key = previous.image.apiKey
+    if (!key || next.image.apiKey || next.image.baseUrl !== previous.image.baseUrl) return withoutImageKey(value)
+    return JSON.stringify({ ...next, image: { ...next.image, apiKey: key } })
+  } catch {
+    return withoutImageKey(value)
+  }
+}
+
+function collect(db: DB, novelIds: string[] | null, includesKeys: boolean): Rows {  const ids = novelIds === null ? [] : [JSON.stringify(novelIds)]
   const selected = "SELECT value FROM json_each(?)"
   return Object.fromEntries(tables.map(table => {
     if (novelIds && globalTables.has(table)) return [table, []]
@@ -58,8 +119,63 @@ function collect(db: DB, novelIds: string[] | null, includesKeys: boolean): Rows
     const fields = table === "providers" && !includesKeys
       ? columns(db, table).map(({ name }) => name === "api_key" ? "'' AS api_key" : name).join(",")
       : "*"
-    return [table, db.prepare(`SELECT ${fields} FROM ${table} ${filter} ORDER BY rowid`).all(...ids)]
+    const rows = db.prepare(`SELECT ${fields} FROM ${table} ${filter} ORDER BY rowid`).all(...ids) as Row[]
+    if (table !== "app_settings" || includesKeys) return [table, rows]
+    return [table, rows.map(row => ({ ...row, value: withoutImageKey(row.value) }))]
   })) as Rows
+}
+
+/**
+ * 收集插图二进制。文件名就是 `${插图id}.${ext}`（见 illustrations/storage.ts），
+ * 文件名在数据库里，字节在磁盘上，所以备份要么连字节一起带走，要么恢复后是空壳。
+ * 读不到文件（磁盘上已丢）就跳过：行照旧导出，恢复后显示缺图，不因此让整次备份失败。
+ */
+function collectIllustrationFiles(rows: Rows): Record<string, string> {
+  const files: Record<string, string> = {}
+  let total = 0
+  for (const row of rows.illustrations) {
+    const name = path.basename(String(row.file_name ?? ""))
+    if (!name || Object.hasOwn(files, name)) continue
+    let bytes: Buffer
+    try {
+      bytes = readFileSync(path.join(illustrationsDir(), name))
+    } catch {
+      continue
+    }
+    total += bytes.length
+    if (total > maxEmbeddedImagesBytes) {
+      throw new ApiError("插图总量超过单个备份的上限（24MB），请分批导出作品，或用「连同插图导出 ZIP」", 413)
+    }
+    files[name] = bytes.toString("base64")
+  }
+  return files
+}
+
+/** 校验备份里的图片负载：文件名不许带路径，单张与总量都要限额，base64 必须能还原成图片。 */
+function readBackupFiles(value: unknown): Record<string, string> | undefined {
+  if (value === undefined) return undefined
+  if (!object(value)) throw invalidBackup()
+  const files: Record<string, string> = {}
+  let total = 0
+  for (const [name, data] of Object.entries(value)) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/.test(name)) throw invalidBackup()
+    if (typeof data !== "string" || !data) throw invalidBackup()
+    const bytes = Buffer.from(data, "base64")
+    if (!bytes.length || bytes.length > maxImageFileBytes) throw invalidBackup()
+    const sniffed = sniffImageMime(new Uint8Array(bytes.subarray(0, 16)))
+    if (!/^image\/(png|jpeg|webp)$/.test(sniffed.mime) || !bytes.length) throw invalidBackup()
+    total += bytes.length
+    if (total > maxEmbeddedImagesBytes) throw invalidBackup()
+    files[name] = data
+  }
+  return files
+}
+
+function writeBackupFiles(files: Record<string, string>, rename?: (name: string, bytes: Uint8Array) => string): void {
+  for (const [name, data] of Object.entries(files)) {
+    const bytes = new Uint8Array(Buffer.from(data, "base64"))
+    writeIllustrationFileSync(rename ? rename(name, bytes) : name, bytes)
+  }
 }
 
 export function selectBackupBooks(value: unknown): string[] {
@@ -80,6 +196,7 @@ export function createSnapshot(novelIds: string[] | null, includesKeys: boolean,
     includesKeys,
     preferences: sanitizeBackupPreferences(preferences, rows.novels.map(row => String(row.id)), novelIds === null),
     rows,
+    files: collectIllustrationFiles(rows),
   }
 }
 
@@ -134,14 +251,14 @@ function verifyLinks(db: DB): void {
 }
 
 const jsonArrays: Partial<Record<Table, string[]>> = {
-  novels: ["tags", "forbidden_words"],
+  novels: ["tags", "forbidden_words", "benchmark_books", "compliance_words"],
   novel_outlines: ["subplots", "character_arcs", "world_rules", "hooks"],
   volume_outlines: ["key_events", "foreshadow_plan"],
   chapter_blueprints: ["scenes", "plot_points", "hooks"],
-  characters: ["aliases", "tags", "relations", "cognition", "memories"],
+  characters: ["aliases", "tags", "relations", "cognition", "memories", "red_lines"],
   locations: ["aliases", "tags"],
   world_settings: ["tags"],
-  story_archives: ["character_states", "setting_states", "ledger", "timeline", "foreshadows", "conflicts"],
+  story_archives: ["character_states", "setting_states", "ledger", "timeline", "foreshadows", "knowledge", "knowledge_use", "conflicts"],
   emergence_runs: ["candidates"],
   emergence_events: ["actors", "consequences"],
   chat_messages: ["actions"],
@@ -152,7 +269,11 @@ const jsonArrays: Partial<Record<Table, string[]>> = {
 function verifyJson(rows: Rows): void {
   for (const [table, fields] of Object.entries(jsonArrays) as [Table, string[]][]) {
     for (const row of rows[table]) {
-      for (const field of fields) if (!Array.isArray(JSON.parse(String(row[field])))) throw invalidBackup()
+      for (const field of fields) {
+        // 旧备份没有后来新增的列（如 benchmark_books）：缺列走建表默认值，不算坏数据。
+        if (row[field] === undefined || row[field] === null) continue
+        if (!Array.isArray(JSON.parse(String(row[field])))) throw invalidBackup()
+      }
     }
   }
   for (const row of rows.agent_runs) {
@@ -178,6 +299,13 @@ export function readSnapshot(value: unknown, encrypted: boolean): Snapshot {
     throw invalidBackup()
   }
   const source = value.rows
+  const files = readBackupFiles(value.files)
+  if (files && value.scope === "books") {
+    // 只挑书的备份不该夹带别的作品的图片：按 illustrations 行白名单检查文件名
+    const allowed = new Set((((source.illustrations as Row[] | undefined) ?? []))
+      .map(row => path.basename(String(row?.file_name ?? ""))).filter(Boolean))
+    if (Object.keys(files).some(name => !allowed.has(name))) throw invalidBackup()
+  }
   const older = value.schema < SCHEMA_VERSION
   if (Object.keys(source).some(name => !tables.includes(name as Table))) throw invalidBackup()
   const scratch = openBackupDatabase()
@@ -190,6 +318,12 @@ export function readSnapshot(value: unknown, encrypted: boolean): Snapshot {
         throw invalidBackup()
       }
       if (table === "providers" && !value.includesKeys && rows.some(row => row?.api_key)) throw invalidBackup()
+      // base_url 会被服务端直接 fetch：备份里夹带的非 http(s) 地址不能进库。
+      // harness 通道用 `harness:<route>` 作为内部标记，不走 HTTP，放行。
+      if (table === "providers" && rows.some(row => baseUrlError(row?.base_url, row?.kind === "harness" ? "harness" : "deepseek"))) throw invalidBackup()
+      if (table === "app_settings" && rows.some(row => settingsBaseUrlError(row?.value))) throw invalidBackup()
+      // 老版本导出过带明文图像 Key 的备份，这里兜住，不让它再被当成合法备份继续传播。
+      if (table === "app_settings" && !value.includesKeys && rows.some(row => hasImageKey(row?.value))) throw invalidBackup()
       insertRows(scratch, table, rows, older)
     }
     if (older) applySchemaMigrations(scratch, value.schema)
@@ -200,7 +334,7 @@ export function readSnapshot(value: unknown, encrypted: boolean): Snapshot {
     if (value.scope === "books" && !rows.novels.length) throw invalidBackup()
     return {
       version: 1, schema: SCHEMA_VERSION, scope: value.scope, createdAt: value.createdAt,
-      includesKeys: value.includesKeys, rows,
+      includesKeys: value.includesKeys, rows, files,
       preferences: sanitizeBackupPreferences(value.preferences, rows.novels.map(row => String(row.id)), value.scope === "all"),
     }
   } catch {
@@ -213,9 +347,10 @@ export function readSnapshot(value: unknown, encrypted: boolean): Snapshot {
 export function previewSnapshot(snapshot: Snapshot, fingerprint: string): BackupPreview {
   const local = getDb().prepare("SELECT id FROM novels").all()
   const currentIds = new Set(local.map(row => row.id))
+  const files = snapshot.files ?? {}
   const counts = new Map<string, BackupPreview["books"][number]>()
   for (const { id, title } of snapshot.rows.novels) {
-    counts.set(String(id), { id: String(id), title: String(title), chapters: 0, notes: 0, conversations: 0, existing: currentIds.has(id) })
+    counts.set(String(id), { id: String(id), title: String(title), chapters: 0, notes: 0, conversations: 0, images: 0, existing: currentIds.has(id) })
   }
   for (const [field, groups] of [
     ["chapters", ["chapters"]],
@@ -229,7 +364,15 @@ export function previewSnapshot(snapshot: Snapshot, fingerprint: string): Backup
       }
     }
   }
-  return { scope: snapshot.scope, createdAt: snapshot.createdAt, books: [...counts.values()], localBooks: local.length, includesKeys: snapshot.includesKeys, fingerprint }
+  // 只算真的带了字节的插图：行在、文件丢的记录不该让预览吹成"含 12 张图"。
+  for (const row of snapshot.rows.illustrations) {
+    const book = counts.get(String(row.novel_id))
+    if (book && Object.hasOwn(files, path.basename(String(row.file_name ?? "")))) book.images++
+  }
+  return {
+    scope: snapshot.scope, createdAt: snapshot.createdAt, books: [...counts.values()],
+    localBooks: local.length, includesKeys: snapshot.includesKeys, images: Object.keys(files).length, fingerprint,
+  }
 }
 
 function selectRows(rows: Rows, selected: Set<string>): Rows {
@@ -291,6 +434,8 @@ function recoverySnapshot(): string {
   const reader = new DatabaseSync(getDbPath(), { readOnly: true })
   let created = false
   try {
+    // 恢复前备份在写事务里做，读连接也要给等待窗口，否则并发写会让 VACUUM INTO 直接失败。
+    reader.exec("PRAGMA busy_timeout = 5000")
     closeSync(openSync(file, "wx", 0o600))
     created = true
     reader.prepare("VACUUM INTO ?").run(file)
@@ -306,9 +451,32 @@ function recoverySnapshot(): string {
 }
 
 /**
+ * copy 语义：新插入的插图要落在自己的文件名上（`${新id}.${ext}`），
+ * 否则两次导入共享同一张图，删掉其中一张会把另一张的文件一起删掉。
+ * 备份里没带这张图的字节时清空 file_name——宁可在界面上显示缺图，
+ * 也不要留一条指向原作品文件、会被原作品删除动作牵连的引用。
+ */
+function copyIllustrationFiles(source: Row[], prepared: Row[], files: Record<string, string>): void {
+  prepared.forEach((row, index) => {
+    const original = path.basename(String(source[index]?.file_name ?? ""))
+    const data = original ? files[original] : undefined
+    if (!data) {
+      row.file_name = ""
+      return
+    }
+    const bytes = new Uint8Array(Buffer.from(data, "base64"))
+    const fileName = `${String(row.id)}.${sniffImageMime(bytes).ext}`
+    writeIllustrationFileSync(fileName, bytes)
+    row.file_name = fileName
+  })
+}
+
+/**
  * Insert selected books from a validated snapshot. The caller owns the
  * transaction: demo seeding runs inside tx(), while restore wraps the same
  * import in its own transaction together with a recovery snapshot.
+ * `importSnapshot` 的 copy 分支必须自己套一层 tx()——否则多书导入写到一半
+ * 失败（磁盘满、SQLITE_BUSY）会留下半部书和孤儿行。tx() 可重入，播种路径不受影响。
  */
 export function insertSelectedSnapshot(snapshot: Snapshot, selected: string[]): { novelIds: string[]; sourceNovelIds: string[]; books: number; ids: Map<string, string> } {
   const rows = selectRows(snapshot.rows, new Set(selected))
@@ -319,6 +487,7 @@ export function insertSelectedSnapshot(snapshot: Snapshot, selected: string[]): 
   for (const table of tables) {
     const prepared = rows[table].map(source => prepareRow(table, source, ids))
     if (table === "novels") novelIds.push(...prepared.map(row => String(row.id)))
+    if (table === "illustrations") copyIllustrationFiles(rows.illustrations, prepared, snapshot.files ?? {})
     insertRows(getDb(), table, prepared)
   }
   return { novelIds, sourceNovelIds, books: rows.novels.length, ids }
@@ -327,16 +496,19 @@ export function insertSelectedSnapshot(snapshot: Snapshot, selected: string[]): 
 export function importSnapshot(snapshot: Snapshot, selected: string[] | null): BackupImportResult {
   if (!selected && snapshot.scope !== "all") throw new ApiError("仅整库备份支持整库恢复")
   if (selected) {
-    const { sourceNovelIds, books, ids } = insertSelectedSnapshot(snapshot, selected)
-    return {
-      books,
-      preferences: remapBackupPreferences(snapshot.preferences, sourceNovelIds, ids, false),
-    }
+    return tx(() => {
+      const { sourceNovelIds, books, ids } = insertSelectedSnapshot(snapshot, selected)
+      return {
+        books,
+        preferences: remapBackupPreferences(snapshot.preferences, sourceNovelIds, ids, false),
+      }
+    })
   }
   const rows = snapshot.rows
   const ids = new Map<string, string>()
   const db = getDb()
   const destinationKeys = new Map<string, Row>()
+  let destinationSettings: unknown
   let recoveryFile: string | undefined
   db.exec("BEGIN IMMEDIATE")
   try {
@@ -346,8 +518,14 @@ export function importSnapshot(snapshot: Snapshot, selected: string[] | null): B
       for (const row of db.prepare("SELECT id,kind,base_url,api_key FROM providers").all() as Row[]) {
         destinationKeys.set(String(row.id), row)
       }
+      // 不设密码的备份不带图像 Key；恢复时按同样的规则把本机 Key 接回去。
+      const settingsRow = db.prepare("SELECT value FROM app_settings WHERE key = 'app'").get() as Row | undefined
+      if (settingsRow) destinationSettings = settingsRow.value
     }
     for (const table of [...tables].reverse()) db.exec(`DELETE FROM ${table}`)
+    // archive_jobs 是派生队列（章节定稿即入队），不随备份导出，所以恢复后要清空：
+    // 否则旧队列行会指向已经被这次恢复换掉的章节，界面显示一条永远跑不完的任务。
+    db.exec("DELETE FROM archive_jobs")
     for (const table of tables) {
       const prepared = rows[table].map(source => {
         const row = prepareRow(table, source, ids)
@@ -355,15 +533,31 @@ export function importSnapshot(snapshot: Snapshot, selected: string[] | null): B
           const existing = destinationKeys.get(String(row.id))
           if (existing?.kind === row.kind && existing?.base_url === row.base_url) row.api_key = existing.api_key
         }
+        if (table === "app_settings" && !snapshot.includesKeys) {
+          row.value = withRestoredImageKey(row.value, destinationSettings) as Cell
+        }
         return row
       })
       insertRows(db, table, prepared)
     }
+    // 图片在事务内落盘：事务回滚时数据库回到原样，磁盘上新写的图下次恢复会被清掉。
+    if (snapshot.files) writeBackupFiles(snapshot.files)
     db.exec("COMMIT")
   } catch (error) {
     db.exec("ROLLBACK")
     if (error instanceof ApiError) throw error
     throw new ApiError("无法写入备份，原有数据已保留", 500)
+  }
+  if (snapshot.files) {
+    // 恢复了带图的整库备份：没人引用的旧图移进 illustrations-retired-<时间戳>（数据目录同级）。
+    // 只在这一种情况下动它们——恢复老备份（没有图片负载）不碰任何文件，避免误伤用户手动放进目录的图。
+    const keep = new Set((db.prepare("SELECT file_name FROM illustrations").all() as Row[])
+      .map(row => path.basename(String(row.file_name ?? ""))).filter(Boolean))
+    try {
+      pruneIllustrationFiles(keep)
+    } catch {
+      /* 移不走不影响这次恢复的结果 */
+    }
   }
   return {
     books: rows.novels.length,

@@ -136,7 +136,7 @@ export function AgentReview({initial,changeId,onClose}:{initial:AgentRun;changeI
         const id=scope?.chapterId || saved?.appliedId || saved?.targetId;
         if(id)window.dispatchEvent(new CustomEvent("xxzztai:agent-navigate",{detail:{kind:"chapter",id}}));
       }else{
-        const result=await apiPatch<AgentRun>(`/api/ai/agent/${run.id}`,{op:"reject",changeId:change.id,novelId:run.novelId});
+        const result=await apiPatch<AgentRun>(`/api/ai/agent/${run.id}`,{op:"reject",changeId:change.id,novelId:run.novelId,expectedUpdatedAt:run.updatedAt});
         broadcastRun(result);notifyDataChanged("agent");
         // 结束本批但正文没动：这句话必须说出来，否则作者会以为是自己取消了什么
         toast({title:tr("本批已结束，正文未改动")});

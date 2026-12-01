@@ -29,7 +29,7 @@ DeepSeek 内置目录（以 Harness 实际返回为准）：
 
 - Harness 里新增模型后，小说写作台打开模型服务页会自动把目录同步进 provider（不需要手动「拉取」）。
 - 也可以手动填模型 ID。
-- 思考档位：默认 / 关闭 / 轻量 / 深入 / 尽力（对应 `off` / `low` / `high` / `max`），由 Harness 侧执行；思考内容不会写进正文。
+- 思考档位：默认 / 不启用 / 极简 / 轻量 / 标准 / 深入 / 更深入 / 尽力 / 极致（对应 `off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max` / `ultra`），由 Harness 侧执行；思考内容不会写进正文。
 
 ## 三、余额
 

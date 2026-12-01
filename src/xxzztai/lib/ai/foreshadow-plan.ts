@@ -51,7 +51,7 @@ export function beatOptions(blueprint: ChapterBlueprint | null | undefined): Bea
   blueprint.scenes.forEach((scene, index) =>
     push("scene", [scene.title, scene.summary, scene.purpose].filter(Boolean).join("｜"), index),
   );
-  blueprint.hooks.forEach((hook, index) => push("hook", hook, index));
+  blueprint.hooks.forEach((hook, index) => push("hook", hook.text, index));
   return options;
 }
 
@@ -107,7 +107,7 @@ function overlapScore(foreshadow: Foreshadow, blueprint: ChapterBlueprint): numb
       blueprint.conflict,
       blueprint.emotionalArc,
       ...blueprint.plotPoints,
-      ...blueprint.hooks,
+      ...blueprint.hooks.map((hook) => hook.text),
       ...blueprint.scenes.map((scene) => `${scene.title} ${scene.summary} ${scene.purpose}`),
     ].join(" "),
   );

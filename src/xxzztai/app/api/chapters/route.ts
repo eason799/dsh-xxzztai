@@ -1,7 +1,7 @@
 import { bad, handle, notFound, ok } from "@/lib/api-utils";
 import * as repo from "@/lib/repo";
 import type { Chapter } from "@/lib/types";
-import { countWords } from "@/app/api/_lib/text";
+import { countChars } from "@/app/api/_lib/text";
 import {
   pickFields,
   queryParam,
@@ -48,6 +48,8 @@ export const POST = handle(async (request) => {
     orderIndex: input.orderIndex,
   });
   const saved =
-    typeof input.content === "string" ? repo.updateChapter(chapter.id, { wordCount: countWords(input.content) }) : chapter;
+    typeof input.content === "string" ? repo.updateChapter(chapter.id, { wordCount: countChars(input.content) }) : chapter;
+  // 新章默认未定稿：一本已完结的书加了新章后事实不再成立，状态要退回连载中。
+  repo.syncNovelStatus(novelId);
   return ok(saved, { status: 201 });
 });

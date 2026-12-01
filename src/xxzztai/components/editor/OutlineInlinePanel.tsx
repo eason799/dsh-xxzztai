@@ -117,7 +117,7 @@ function EditButton({
 /** 章纲的一句话摘要：优先本章目标，其次冲突、情节节点、钩子。 */
 function blueprintSummary(blueprint: ChapterBlueprint | undefined): string {
   if (!blueprint) return "";
-  const candidate = blueprint.goal || blueprint.conflict || blueprint.plotPoints[0] || blueprint.hooks[0] || "";
+  const candidate = blueprint.goal || blueprint.conflict || blueprint.plotPoints[0] || blueprint.hooks[0]?.text || "";
   return candidate.trim();
 }
 

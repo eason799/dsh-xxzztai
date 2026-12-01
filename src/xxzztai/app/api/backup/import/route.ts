@@ -4,6 +4,7 @@ import { MAX_BACKUP_FILE } from "@/lib/backup-format"
 import { importSnapshot, previewSnapshot, readSnapshot, selectBackupBooks } from "@/lib/db/backup"
 import { decodeBackup, invalidBackup } from "@/lib/db/backup-file"
 import { hasActiveAiStreams } from "../../ai/sse"
+import { archiveQueueBusy } from "@/lib/ai/archive-queue"
 
 export const POST = handle(async request => {
   // A custom header prevents a cross-origin page from submitting a backup as an HTML form.
@@ -31,6 +32,11 @@ export const POST = handle(async request => {
 
   if (mode === "restore" && hasActiveAiStreams()) {
     throw new ApiError("AI 正在运行，请等待结束或停止任务后再恢复整库", 409)
+  }
+  // 档案抽取队列不经过 SSE 计数，必须单独挡：恢复会清空全部表，
+  // 队列随后收尾时会把旧作品的档案写进刚恢复的新库。
+  if (mode === "restore" && archiveQueueBusy()) {
+    throw new ApiError("后台正在抽取档案，请稍候再恢复整库", 409)
   }
   const ids = mode === "copy" ? selectBackupBooks(form.getAll("novelId")) : null
   try {

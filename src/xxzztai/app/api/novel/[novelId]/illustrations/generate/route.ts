@@ -66,6 +66,7 @@ export const POST = handle<{ novelId: string }>(async (request, { params }) => {
       model,
       prompt,
       size: size.request,
+      signal: request.signal,
     });
   } catch (error) {
     const message = error instanceof ImageApiError ? error.message : error instanceof Error ? error.message : String(error);

@@ -20,7 +20,7 @@ export const archives: Record<string, TranslateValue> = {
   "请点「编辑」改正档案里的这一条。手动改过的档案在重新提取时会被保留，所以只改正文不会自动纠正它。":
     "Click \"Edit\" to fix this entry in the archive. Hand-edited archives survive re-extraction, so changing only the manuscript won't correct it automatically.",
   "第 {n} 章": "Chapter {n}",
-  "{words} 正文": "{words} words",
+  "{words} 正文": "{words} characters",
   "AI 提取": "AI-extracted",
   "手动维护": "Maintained by hand",
   "更新于 {time}": "Updated {time}",
@@ -142,8 +142,8 @@ export const archives: Record<string, TranslateValue> = {
   "目录加载失败：{error}": "Couldn't load the table of contents: {error}",
   "写作目标": "Writing goal",
   "调整": "Adjust",
-  "{current} / {goal} 字": "{current} / {goal} words",
-  "尚未设置目标字数（在编辑信息里补充）": "No word goal set (add one in Edit details)",
+  "{current} / {goal} 字": "{current} / {goal} characters",
+  "尚未设置目标字数（在编辑信息里补充）": "No character goal set (add one in Edit details)",
   "开始创作": "Started",
   "平均章长": "Average chapter length",
   "查看": "View",
@@ -192,7 +192,7 @@ export const archives: Record<string, TranslateValue> = {
   "体检中…": "Running the checkup…",
   "体检报告加载失败": "Couldn't load the health report",
   "体检报告加载失败：{error}": "Couldn't load the health report: {error}",
-  "体检通过，没有发现问题": "Checkup passed — no issues found",
+  "体检通过，没有发现问题（只覆盖事实层与合规）": "Checkup passed: no continuity or compliance issues (facts and compliance only)",
   "重新体检": "Re-run checkup",
   "展开体检详情": "Expand checkup details",
   "阻断 {count}": "{count} blocking",
@@ -234,12 +234,35 @@ export const archives: Record<string, TranslateValue> = {
     "Archive-derived hard facts make up {percent}% — most aren't structurally registered",
   "档案锚句与正文不一致：{quote}（《{title}》）":
     "Archive quote anchor doesn't match the manuscript: {quote} (\"{title}\")",
+  "第 {dead} 章记录「{name}」已死亡，第 {alive} 章档案却记其「{state}」。没有复活依据时这是把死人说活；确属复活，请在正文写明并把角色卡状态改回来":
+    "Chapter {dead} records that \"{name}\" died, yet the chapter {alive} archive has them doing this: \"{state}\". Without a revival premise that's writing the dead back to life; if it really is a revival, say so in the manuscript and update the character's status",
+  "活跃伏笔 {count} 条，已超过 {limit} 条的清理阈值：先回收或合并一批，再往下埋":
+    "{count} active foreshadowing threads exceed the cleanup threshold of {limit}: pay off or merge a batch before planting more",
+  "第 {n} 章《{title}》已定稿，但章纲里没有结尾钩子":
+    "Chapter {n} \"{title}\" is finalized but its outline has no closing hook",
+  "第 {from}–{to} 章连续 {count} 章都用{label}钩子，读者会疲：这一段至少换一型":
+    "Chapters {from}–{to} all use a {label} hook ({count} in a row). Readers tire of the same beat—change the type somewhere in this stretch",
+  "第 {n} 章《{title}》有 {count} 处过审风险：{words}":
+    "Chapter {n} \"{title}\" has {count} submission-risk spots: {words}",
+  "另有 {count} 章命中过审风险词表": {
+    one: "{count} more chapter tripped the submission-risk list",
+    other: "{count} more chapters tripped the submission-risk list",
+  },
   // —— 通过项消息
   "写了正文的章节都有档案": "Every chapter with prose has an archive",
   "没有过期档案": "No out-of-date archives",
   "没有待确认冲突": "No conflicts to review",
   "没有占位或抄自终态的状态行": "No placeholder or ending-state rows",
   "活跃伏笔都在推进时限内": "All active foreshadowing threads are within their advance limits",
+  "已死亡角色没有在后续档案里继续行动": "No dead character acts again in a later archive",
+  "活跃伏笔数量在清理阈值内": "The number of active foreshadowing threads is within the cleanup threshold",
+  "已定稿的章节，章纲里都写了结尾钩子": "Every finalized chapter has a closing hook in its blueprint",
+  "章末钩子没有连续同型": "No run of same-type closing hooks",
+  "成稿没有命中过审风险词表": "The manuscript trips no word on the submission-risk list",
+  "已 {days} 天没有发新章，按「{freq}」该更新了（存稿 {buffer} 章）":
+    "No new chapter for {days} days — with \"{freq}\" it's due (buffer: {buffer} chapters)",
+  "存稿 {count} 章，按「{freq}」可撑 {days} 天":
+    "{count} chapters in the buffer — {days} days of runway at \"{freq}\"",
   "硬事实都已完成结构化登记": "All hard facts are structurally registered",
   "档案锚句与正文一致": "Archive quote anchors all match the manuscript",
   // —— 档案抽取队列条（components/archives/ArchiveJobBar.tsx）
@@ -250,10 +273,8 @@ export const archives: Record<string, TranslateValue> = {
   "展开失败详情": "Show failures",
   "收起失败详情": "Hide failures",
   "《{title}》": "\"{title}\"",
-  "重试": "Retry",
   "已重新排队": "Queued again",
   "第 {title} 章的档案会重新抽取。": "The archive for \"{title}\" will be extracted again.",
-  "重试失败": "Retry failed",
   "档案队列加载失败：{error}": "Couldn't load the archive queue: {error}",
   "正文事实": "Text fact",
   "作者设定": "Author setting",

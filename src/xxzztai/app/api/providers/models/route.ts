@@ -57,6 +57,8 @@ export const POST = handle(async (request) => {
     });
   } catch (error) {
     if (error instanceof ProviderError) return bad(error.message, error.status);
-    return bad(error instanceof Error ? error.message : "拉取模型列表失败", 500);
+    // 非业务异常不把原文回给客户端（可能带绝对路径或内部英文消息）。
+    console.error("[xxzztai] model list failed:", error);
+    return bad("拉取模型列表失败", 500);
   }
 });

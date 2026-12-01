@@ -35,6 +35,8 @@ export interface ForeshadowGap {
 
 export interface SiftResult {
   nodes: SiftedNode[];
+  /** 所有够分的节点 id（不截断）：「只看张力节点」要用它过滤，否则第 9 名之后的事件会被吞掉。 */
+  nodeIds: Set<string>;
   gaps: ForeshadowGap[];
   /** 最近连续的事件都没有改变任何角色，也没有足够后果 */
   stalled: boolean;
@@ -43,11 +45,16 @@ export interface SiftResult {
 
 const GAP_LIMITS: Record<Foreshadow["priority"], number> = { high: 10, normal: 15, low: 30 };
 
-/** 这里只需要章节 id 与全书序号（0 起），不必要求完整 ChapterSummary。 */
-function chapterIndexMap(chapters: { id: string; orderIndex: number }[]): Map<string, number> {
-  const sorted = chapters.slice().sort((left, right) => left.orderIndex - right.orderIndex);
+/**
+ * 章节 id → 全书序号（0 起）。
+ *
+ * 不能按 orderIndex 排序：那是「卷内序号」，多卷书里第 2 卷第 1 章的 orderIndex
+ * 与第 1 卷第 1 章相同，排完会错位，伏笔欠账的「N 章」就不可信。
+ * 调用方给的是已经按全书顺序铺开的数组（卷依次 + 散章），按数组顺序编号即可。
+ */
+function chapterIndexMap(chapters: { id: string }[]): Map<string, number> {
   const map = new Map<string, number>();
-  sorted.forEach((chapter, index) => map.set(chapter.id, index));
+  chapters.forEach((chapter, index) => map.set(chapter.id, index));
   return map;
 }
 
@@ -107,12 +114,15 @@ export function siftEmergence(
     ? chapters.reduce((max, chapter) => Math.max(max, indexOf.get(chapter.id) ?? 0), 0)
     : null;
 
-  const nodes: SiftedNode[] = events
+  const scored = events
     .map((event) => {
-      const scored = scoreEvent(event);
-      return { event, score: scored.score, signals: scored.signals, directions: directionsOf(event) };
+      const result = scoreEvent(event);
+      return { event, score: result.score, signals: result.signals, directions: directionsOf(event) };
     })
-    .filter((node) => node.score >= 3)
+    .filter((node) => node.score >= 3);
+  // nodeIds 不截断：筛选视图据此保留所有够分事件；nodes 只截前 8 条用于「节点」视图排序展示。
+  const nodeIds = new Set(scored.map((node) => node.event.id));
+  const nodes: SiftedNode[] = scored
     .sort((left, right) => right.score - left.score || right.event.createdAt.localeCompare(left.event.createdAt))
     .slice(0, 8);
 
@@ -137,5 +147,5 @@ export function siftEmergence(
         event.worldDelta.trim().length < 12,
     );
 
-  return { nodes, gaps, stalled, latestIndex };
+  return { nodes, nodeIds, gaps, stalled, latestIndex };
 }

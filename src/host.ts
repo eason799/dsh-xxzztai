@@ -7,6 +7,7 @@ import { setHarnessBridge, type HarnessAccountBalance, type HarnessBridge, type 
 import { handleHttp, type NodeRequest, type NodeResponse } from "./http"
 import { setPluginDbPath } from "./xxzztai/lib/db"
 import { resetInterruptedArchiveJobs } from "./xxzztai/lib/archive-jobs"
+import { resetInterruptedAgentRuns } from "./xxzztai/lib/ai/agent/store"
 import { requestArchiveDrain } from "./xxzztai/lib/ai/archive-queue"
 
 export const name = "dsh-xxzztai"
@@ -422,6 +423,13 @@ export function apply(ctx: { effect?: (fn: () => void, label?: string) => void; 
     resetInterruptedArchiveJobs()
   } catch (error) {
     console.warn("[xxzztai] archive queue reset failed:", error)
+  }
+  // 同理：上一轮被杀掉的 agent 任务不能永远停在 running，
+  // 否则重试与应用候选都会被 409 挡住。
+  try {
+    resetInterruptedAgentRuns()
+  } catch (error) {
+    console.warn("[xxzztai] agent run reset failed:", error)
   }
   setTimeout(() => {
     try {

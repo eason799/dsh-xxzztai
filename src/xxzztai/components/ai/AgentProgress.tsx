@@ -4,7 +4,7 @@ import { Check, CircleAlert, Loader2 } from "lucide-react";
 import type { AgentRun, AgentStep } from "@/lib/ai/agent/types";
 import { Markdown } from "@/components/ui/kit";
 import { useT } from "@/lib/i18n";
-import { countWords } from "@/lib/ui/cn";
+import { countChars } from "@/lib/ui/cn";
 
 /** Narrative stays in order; only the active tool's status changes in place. */
 /**
@@ -35,7 +35,7 @@ export function AgentProgress({run,compact=false,renderTargets}:{run:AgentRun;co
         <div className="flex items-center gap-1.5">
           {step.status==="running"?<Loader2 className="size-3 shrink-0 animate-spin text-accent"/>:(step.status==="error"||step.status==="partial")?<CircleAlert className="size-3 shrink-0 text-danger"/>:<Check className="size-3 shrink-0 text-jade"/>}
           <span>{tr(step.label)}</span>
-          {step.status==="running"&&(step.tool==="edit_prose"||step.tool==="write_chapter")&&run.preview?<span className="ml-auto tabular-nums">{tr("已生成 {count} 字",{count:countWords(run.preview)})}</span>:null}
+          {step.status==="running"&&(step.tool==="edit_prose"||step.tool==="write_chapter")&&run.preview?<span className="ml-auto tabular-nums">{tr("已生成 {count} 字",{count:countChars(run.preview)})}</span>:null}
         </div>
         {renderTargets(step)}
         {step.status!=="complete"&&(step.tool==="edit_prose"||step.tool==="write_chapter")&&run.preview?<div className="mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap break-words font-serif text-[13px] leading-loose text-ink-2" aria-label={run.status==="running"?tr("正文实时预览"):tr("未完成草稿")}>{run.preview}</div>:null}

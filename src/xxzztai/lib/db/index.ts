@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { countChars } from "@/lib/text/count";
 import { resolveDbPath } from "./data-path.mjs";
 
 /**
@@ -77,6 +78,7 @@ CREATE TABLE IF NOT EXISTS emergence_runs (
   status TEXT NOT NULL DEFAULT 'open',
   provider TEXT NOT NULL DEFAULT '',
   model TEXT NOT NULL DEFAULT '',
+  from_event_id TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -93,6 +95,8 @@ CREATE TABLE IF NOT EXISTS emergence_events (
   description TEXT NOT NULL DEFAULT '',
   causality TEXT NOT NULL DEFAULT '',
   world_delta TEXT NOT NULL DEFAULT '',
+  place TEXT NOT NULL DEFAULT '',
+  story_time TEXT NOT NULL DEFAULT '',
   consequences TEXT NOT NULL DEFAULT '[]',
   effects TEXT NOT NULL DEFAULT '[]',
   effects_applied_at TEXT,
@@ -226,6 +230,8 @@ CREATE TABLE IF NOT EXISTS characters (
   debts TEXT NOT NULL DEFAULT '[]',
   relations TEXT NOT NULL DEFAULT '[]',
   current_state TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active',
+  location TEXT NOT NULL DEFAULT '',
   ai_visible INTEGER NOT NULL DEFAULT 1,
   reveal_at_chapter INTEGER,
   tags TEXT NOT NULL DEFAULT '[]',
@@ -272,6 +278,19 @@ CREATE TABLE IF NOT EXISTS foreshadows (
 );
 CREATE INDEX IF NOT EXISTS idx_foreshadows_novel ON foreshadows(novel_id, status);
 
+CREATE TABLE IF NOT EXISTS reader_snapshots (
+  id TEXT PRIMARY KEY,
+  novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+  chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+  readers INTEGER NOT NULL DEFAULT 0,
+  completion_rate INTEGER NOT NULL DEFAULT 0,
+  favorites INTEGER NOT NULL DEFAULT 0,
+  recorded_at TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  UNIQUE(novel_id, chapter_id)
+);
+CREATE INDEX IF NOT EXISTS idx_reader_snapshots_novel ON reader_snapshots(novel_id);
+
 CREATE TABLE IF NOT EXISTS illustrations (
   id TEXT PRIMARY KEY,
   novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
@@ -308,6 +327,8 @@ CREATE TABLE IF NOT EXISTS story_archives (
   ledger TEXT NOT NULL DEFAULT '[]',
   timeline TEXT NOT NULL DEFAULT '[]',
   foreshadows TEXT NOT NULL DEFAULT '[]',
+  knowledge TEXT NOT NULL DEFAULT '[]',
+  knowledge_use TEXT NOT NULL DEFAULT '[]',
   conflicts TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL DEFAULT 'fresh',
   source_word_count INTEGER NOT NULL DEFAULT 0,
@@ -318,6 +339,51 @@ CREATE TABLE IF NOT EXISTS story_archives (
 );
 CREATE INDEX IF NOT EXISTS idx_archives_novel ON story_archives(novel_id, order_index);
 CREATE INDEX IF NOT EXISTS idx_archives_chapter ON story_archives(chapter_id);
+
+CREATE TABLE IF NOT EXISTS setting_assertions (
+  id TEXT PRIMARY KEY,
+  novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+  subject_kind TEXT NOT NULL DEFAULT 'custom',
+  subject_name TEXT NOT NULL DEFAULT '',
+  predicate TEXT NOT NULL DEFAULT '',
+  value TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  chapter_id TEXT REFERENCES chapters(id) ON DELETE SET NULL,
+  quote TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'confirmed',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_assertions_novel ON setting_assertions(novel_id, created_at);
+
+CREATE TABLE IF NOT EXISTS item_ledger (
+  id TEXT PRIMARY KEY,
+  novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+  item_name TEXT NOT NULL DEFAULT '',
+  holder_name TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL DEFAULT 'acquired',
+  quantity INTEGER NOT NULL DEFAULT 1,
+  chapter_id TEXT REFERENCES chapters(id) ON DELETE SET NULL,
+  quote TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_item_ledger_novel ON item_ledger(novel_id, created_at);
+
+CREATE TABLE IF NOT EXISTS chapter_seals (
+  id TEXT PRIMARY KEY,
+  novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+  chapter_id TEXT REFERENCES chapters(id) ON DELETE SET NULL,
+  chapter_title TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL,
+  content_hash TEXT NOT NULL,
+  word_count INTEGER NOT NULL DEFAULT 0,
+  note TEXT NOT NULL DEFAULT '',
+  sealed_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chapter_seals_novel ON chapter_seals(novel_id, sealed_at);
+CREATE INDEX IF NOT EXISTS idx_chapter_seals_chapter ON chapter_seals(chapter_id, sealed_at);
 
 CREATE TABLE IF NOT EXISTS chat_sessions (
   id TEXT PRIMARY KEY,
@@ -404,6 +470,14 @@ CREATE TABLE IF NOT EXISTS word_snapshots (
   words INTEGER NOT NULL DEFAULT 0,
   ai_tokens INTEGER NOT NULL DEFAULT 0
 );
+/* 按作品的字数流水：写作统计「按作品切分」只看这张表（0.9.0 起开始记） */
+CREATE TABLE IF NOT EXISTS novel_word_snapshots (
+  date TEXT NOT NULL,
+  novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+  words INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (date, novel_id)
+);
+CREATE INDEX IF NOT EXISTS idx_novel_word_snapshots_novel ON novel_word_snapshots(novel_id, date);
 CREATE TABLE IF NOT EXISTS agent_runs (
   id TEXT PRIMARY KEY,
   novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
@@ -753,6 +827,199 @@ const MIGRATIONS: ((db: DB) => void)[] = [
       ELSE 'other' END
       WHERE stage = ''`);
   },
+  // v23：正文检索走 FTS5（trigram），不再对 chapters.content 做全表 LIKE。
+  // 外部内容表：正文只存一份，索引用触发器跟着 chapters 增删改同步；
+  // 老库升级后先 rebuild 一次，把已有正文灌进索引。
+  (db) => {
+    db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS chapters_fts USING fts5(
+      title, content,
+      content='chapters', content_rowid='rowid',
+      tokenize='trigram'
+    )`);
+    db.exec(`CREATE TRIGGER IF NOT EXISTS chapters_fts_ai AFTER INSERT ON chapters BEGIN
+      INSERT INTO chapters_fts(rowid, title, content) VALUES (new.rowid, new.title, new.content);
+    END`);
+    db.exec(`CREATE TRIGGER IF NOT EXISTS chapters_fts_ad AFTER DELETE ON chapters BEGIN
+      INSERT INTO chapters_fts(chapters_fts, rowid, title, content) VALUES ('delete', old.rowid, old.title, old.content);
+    END`);
+    db.exec(`CREATE TRIGGER IF NOT EXISTS chapters_fts_au AFTER UPDATE OF title, content ON chapters BEGIN
+      INSERT INTO chapters_fts(chapters_fts, rowid, title, content) VALUES ('delete', old.rowid, old.title, old.content);
+      INSERT INTO chapters_fts(rowid, title, content) VALUES (new.rowid, new.title, new.content);
+    END`);
+    db.exec("INSERT INTO chapters_fts(chapters_fts) VALUES ('rebuild')");
+  },
+  // v24：按作品的字数流水（写作统计「按作品切分」与 CSV 导出靠它）
+  (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS novel_word_snapshots (
+      date TEXT NOT NULL,
+      novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+      words INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (date, novel_id)
+    )`);
+    db.exec("CREATE INDEX IF NOT EXISTS idx_novel_word_snapshots_novel ON novel_word_snapshots(novel_id, date)");
+  },
+  // v25：目标截止日期（写作目标提醒用它算「今天该写到哪儿」）
+  (db) => {
+    const novelColumns = columnsOf(db, "novels");
+    if (!novelColumns.has("deadline")) db.exec("ALTER TABLE novels ADD COLUMN deadline TEXT NOT NULL DEFAULT ''");
+  },
+  // v26：推演起点落库。此前「从此节点重推」的起点只活在面板的组件状态里，
+  // 推演一成功就被清空，于是采纳时写不进 parentEventId——因果链接不上。
+  // 起点必须跟着 run 一起存，采纳时从 run 上读。老库全是 NULL（等价旧行为）。
+  (db) => {
+    const runColumns = columnsOf(db, "emergence_runs");
+    if (!runColumns.has("from_event_id")) db.exec("ALTER TABLE emergence_runs ADD COLUMN from_event_id TEXT");
+  },
+  // v27：世界涌现的时空一致性——角色有了生/死/失踪与当前位置，
+  // 正典事件记下「在哪里、故事内什么时候」发生。老数据默认在场、位置为空。
+  (db) => {
+    const charColumns = columnsOf(db, "characters");
+    if (!charColumns.has("status")) db.exec("ALTER TABLE characters ADD COLUMN status TEXT NOT NULL DEFAULT 'active'");
+    if (!charColumns.has("location")) db.exec("ALTER TABLE characters ADD COLUMN location TEXT NOT NULL DEFAULT ''");
+    const eventColumns = columnsOf(db, "emergence_events");
+    if (!eventColumns.has("place")) db.exec("ALTER TABLE emergence_events ADD COLUMN place TEXT NOT NULL DEFAULT ''");
+    if (!eventColumns.has("story_time")) db.exec("ALTER TABLE emergence_events ADD COLUMN story_time TEXT NOT NULL DEFAULT ''");
+  },
+  // v28：投稿口径——平台 / 读者 / 对标 / 更新节奏。
+  // 此前这些只在作者脑子里，每次开新会话都要重新交代，AI 也就拿不到「按平台尺度写」的输入。
+  (db) => {
+    const columns = columnsOf(db, "novels");
+    if (!columns.has("platform")) db.exec("ALTER TABLE novels ADD COLUMN platform TEXT NOT NULL DEFAULT ''");
+    if (!columns.has("target_reader")) db.exec("ALTER TABLE novels ADD COLUMN target_reader TEXT NOT NULL DEFAULT ''");
+    if (!columns.has("benchmark_books")) db.exec("ALTER TABLE novels ADD COLUMN benchmark_books TEXT NOT NULL DEFAULT '[]'");
+    if (!columns.has("update_freq")) db.exec("ALTER TABLE novels ADD COLUMN update_freq TEXT NOT NULL DEFAULT ''");
+  },
+  // v29：卷纲补四个连载刻度——卷主题 / 卷收获 / 实力上限 / 换地图。
+  // 战力膨胀与「换地图没交代」是长篇最常见的两种崩法，只靠简介一句话记不住。
+  (db) => {
+    const columns = columnsOf(db, "volume_outlines");
+    if (!columns.has("theme")) db.exec("ALTER TABLE volume_outlines ADD COLUMN theme TEXT NOT NULL DEFAULT ''");
+    if (!columns.has("gain")) db.exec("ALTER TABLE volume_outlines ADD COLUMN gain TEXT NOT NULL DEFAULT ''");
+    if (!columns.has("power_ceiling")) db.exec("ALTER TABLE volume_outlines ADD COLUMN power_ceiling TEXT NOT NULL DEFAULT ''");
+    if (!columns.has("map_change")) db.exec("ALTER TABLE volume_outlines ADD COLUMN map_change TEXT NOT NULL DEFAULT ''");
+  },
+  // v30：过审追加词表——平台退稿回传的具体词，粘作品设置里就参与全稿扫描。
+  // 内置词表只收通用高风险词，每家平台的雷区不同，退稿之后要能复盘。
+  (db) => {
+    const columns = columnsOf(db, "novels");
+    if (!columns.has("compliance_words")) db.exec("ALTER TABLE novels ADD COLUMN compliance_words TEXT NOT NULL DEFAULT '[]'");
+  },
+  // v31：读者数据快照——平台后台的追读 / 完读 / 收藏，手动录入后用相邻章追读差算弃书点。
+  // 一本书每章一条，重录即覆盖（UNIQUE novel_id + chapter_id）。
+  (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS reader_snapshots (
+      id TEXT PRIMARY KEY,
+      novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+      chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+      readers INTEGER NOT NULL DEFAULT 0,
+      completion_rate INTEGER NOT NULL DEFAULT 0,
+      favorites INTEGER NOT NULL DEFAULT 0,
+      recorded_at TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL,
+      UNIQUE(novel_id, chapter_id)
+    )`);
+    db.exec("CREATE INDEX IF NOT EXISTS idx_reader_snapshots_novel ON reader_snapshots(novel_id)");
+  },
+  // v32：发布台账——定稿不等于发布，上架日期单独记，存稿天数与断更预警都从这里算。
+  (db) => {
+    const columns = columnsOf(db, "chapters");
+    if (!columns.has("published_at")) db.exec("ALTER TABLE chapters ADD COLUMN published_at TEXT NOT NULL DEFAULT ''");
+  },
+  // v33：角色行为红线——「绝不会做」的事逐条写下来，审校的 P0 检查才有对照物。
+  (db) => {
+    const columns = columnsOf(db, "characters");
+    if (!columns.has("red_lines")) db.exec("ALTER TABLE characters ADD COLUMN red_lines TEXT NOT NULL DEFAULT '[]'");
+  },
+  // v34：字数口径统一为「含标点」，并把存量重算一遍。
+  // 旧口径只数汉字与西文词，3000 字的成稿读作 2750 左右，而平台后台按含标点计——
+  // 作者拿本机的数字去对「还差多少字」永远对不上，只能自己加回去。
+  // 重算是覆盖写，天然幂等；`chapter_versions` 一起算，历史快照的字数才和新正文可比。
+  // 两处刻意不动：`word_snapshots` / `novel_word_snapshots` 是逐日增量，凭空补一笔
+  // 等于宣称今天写了几十万字；`story_archives.source_word_count` 记录的是抽取当时的
+  // 正文规模，档案对应的正文可能已经被改过，用今天的章节字数重算会把历史写错。
+  (db) => {
+    const recount = (table: "chapters" | "chapter_versions") => {
+      const rows = db.prepare(`SELECT id, content, word_count AS wordCount FROM ${table}`).all() as {
+        id: string;
+        content: string | null;
+        wordCount: number;
+      }[];
+      const update = db.prepare(`UPDATE ${table} SET word_count = ? WHERE id = ?`);
+      for (const row of rows) {
+        const next = countChars(String(row.content ?? ""));
+        if (next !== Number(row.wordCount)) update.run(next, row.id);
+      }
+    };
+    recount("chapters");
+    recount("chapter_versions");
+  },
+  // v35：认知账本——这一章谁对「什么」由不知到知 / 由知到误 / 忘掉 / 纠正，逐章记账。
+  // 存进档案而不是单开一张表：账本本来就是「一章一章读出来的」，档案重抽一次账就跟着重算一次，
+  // 不会出现「正文改了、账本还留着旧事件」的双写不一致。旧档案按空数组读入。
+  // knowledge_use 记的是正文里角色动用某条认知的地方（逐字引文），供知情权越界比对。
+  (db) => {
+    const columns = columnsOf(db, "story_archives");
+    if (!columns.has("knowledge")) db.exec("ALTER TABLE story_archives ADD COLUMN knowledge TEXT NOT NULL DEFAULT '[]'");
+    if (!columns.has("knowledge_use")) db.exec("ALTER TABLE story_archives ADD COLUMN knowledge_use TEXT NOT NULL DEFAULT '[]'");
+  },
+  // v36：设定断言——作者亲手签的「某主体在某个属性上是什么」，是自由文本设定里唯一能被机器
+  // 确定性比对的一块：两条同主体同谓词、值不同的断言必然互斥，存疑的一律交作者裁决。
+  // 表由基础 schema 的 CREATE TABLE IF NOT EXISTS 一并建好，这里再补一次是为了让迁移本身
+  // 可独立执行（备份恢复会先灌数据再跑迁移，缺表时旧备份也能补上）。
+  (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS setting_assertions (
+      id TEXT PRIMARY KEY,
+      novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+      subject_kind TEXT NOT NULL DEFAULT 'custom',
+      subject_name TEXT NOT NULL DEFAULT '',
+      predicate TEXT NOT NULL DEFAULT '',
+      value TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      chapter_id TEXT REFERENCES chapters(id) ON DELETE SET NULL,
+      quote TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'confirmed',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`);
+    db.exec("CREATE INDEX IF NOT EXISTS idx_assertions_novel ON setting_assertions(novel_id, created_at)");
+  },
+  // v37：物品账本——记录「谁在第几章拿到 / 丢掉什么」，持有量按章序累加投影，
+  // 不缓存总数（缓存就会和正文脱节）。重复获得检查靠这张账本 + 闭集触发词，
+  // 没有账本就无从比对，这也是它此前一直标 🔴 的原因。
+  (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS item_ledger (
+      id TEXT PRIMARY KEY,
+      novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+      item_name TEXT NOT NULL DEFAULT '',
+      holder_name TEXT NOT NULL DEFAULT '',
+      action TEXT NOT NULL DEFAULT 'acquired',
+      quantity INTEGER NOT NULL DEFAULT 1,
+      chapter_id TEXT REFERENCES chapters(id) ON DELETE SET NULL,
+      quote TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`);
+    db.exec("CREATE INDEX IF NOT EXISTS idx_item_ledger_novel ON item_ledger(novel_id, created_at)");
+  },
+  // v38：章节封存版本——追加式快照，入库即算 sha256，之后每次读取都能复算证明没被改过。
+  // 同一章可以有多份（改稿后再封），旧的一份既不删除也不改写：不可变靠的是「只增不改」，
+  // 不是靠一张 CHECK 约束喊口号。
+  (db) => {
+    db.exec(`CREATE TABLE IF NOT EXISTS chapter_seals (
+      id TEXT PRIMARY KEY,
+      novel_id TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+      chapter_id TEXT REFERENCES chapters(id) ON DELETE SET NULL,
+      chapter_title TEXT NOT NULL DEFAULT '',
+      content TEXT NOT NULL,
+      content_hash TEXT NOT NULL,
+      word_count INTEGER NOT NULL DEFAULT 0,
+      note TEXT NOT NULL DEFAULT '',
+      sealed_at TEXT NOT NULL
+    )`);
+    db.exec("CREATE INDEX IF NOT EXISTS idx_chapter_seals_novel ON chapter_seals(novel_id, sealed_at)");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_chapter_seals_chapter ON chapter_seals(chapter_id, sealed_at)");
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;
@@ -764,6 +1031,11 @@ function readUserVersion(db: DB): number {
 /** Scratch database for validating backup rows against the actual schema. */
 export function openBackupDatabase(): DB {
   const db = new DatabaseSync(":memory:");
+  // 外键必须在这里就打开：备份导入用 `PRAGMA defer_foreign_keys = ON` 把校验推迟到
+  // 事务末尾（行是乱序插入的，父级可能后到），而 defer_foreign_keys 只在
+  // foreign_keys 已启用时才有意义。不开的话那条语句是空操作，
+  // 全靠后面 verifyLinks() 的 foreign_key_check 兜底——现在是两道一起挡。
+  db.exec("PRAGMA foreign_keys = ON");
   db.exec(SCHEMA);
   applySchemaMigrations(db, 0);
   return db;
@@ -849,6 +1121,20 @@ export function hasCustomDbPath(): boolean {
   return pluginDbPath?.custom ?? Boolean(process.env.XXZZTAI_DB_PATH?.trim());
 }
 
+/**
+ * 关闭单例连接（测试收尾、宿主退出）。
+ * Windows 上文件被连接占着就删不掉临时库，收尾时得先关。
+ */
+export function closeDb(): void {
+  if (!dbInstance) return;
+  try {
+    dbInstance.close();
+  } catch {
+    /* 已经关了就不用管 */
+  }
+  dbInstance = null;
+}
+
 export function getDbPath(): string {
   return pluginDbPath?.file ?? resolveDbPath();
 }
@@ -858,6 +1144,9 @@ export function getDb(): DB {
   const dbPath = getDbPath();
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
+  // 两个 Harness 窗口/进程共用一个 DSH_HOME 时，写事务会立刻撞 SQLITE_BUSY；
+  // 给 SQLite 五秒等待窗口，别让一次并发写入直接变成 500。迁移里的 BEGIN IMMEDIATE 也吃这个设置。
+  db.exec("PRAGMA busy_timeout = 5000");
   try {
     migrate(db, dbPath);
   } catch (err) {

@@ -24,6 +24,8 @@ const EVENT_FIELDS: FieldSpec = {
   description: "str",
   causality: "str",
   worldDelta: "str",
+  place: "str",
+  storyTime: "str",
   consequences: "str[]",
   effects: "json",
   source: "str",

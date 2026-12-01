@@ -57,11 +57,16 @@ export function DiffReview({
 
   const [accepted, setAccepted] = React.useState<Set<string>>(new Set());
 
-  // 每次重新计算 diff（或重新打开）默认全选
+  // 默认全选只在「打开那一刻」做一次。
+  // 以前依赖整个 diff 对象：父组件重渲染时 beforeHtml/afterHtml 引用变了，
+  // diff 就是新对象，作者刚取消的勾选会被悄悄重置回全选。
+  const diffItems = diff.items;
   React.useEffect(() => {
     if (mode === "dialog" && !open) return;
-    setAccepted(new Set(diff.items.map((item) => item.id)));
-  }, [diff, mode, open]);
+    setAccepted(new Set(diffItems.map((item) => item.id)));
+    // 只跟随 open 变化；勾选状态由作者自己维护。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, open]);
 
   const selectAll = React.useCallback(() => {
     setAccepted(new Set(diff.items.map((item) => item.id)));

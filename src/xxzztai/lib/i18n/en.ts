@@ -22,6 +22,7 @@ import { landing } from "./en/landing"
 import { presets } from "./en/presets"
 import { emergence } from "./en/emergence"
 import { server } from "./en/server"
+import { ledger } from "./en/ledger"
 
 export const en: Record<string, TranslateValue> = {
   ...common,
@@ -36,4 +37,5 @@ export const en: Record<string, TranslateValue> = {
   ...presets,
   ...emergence,
   ...server,
+  ...ledger,
 }

@@ -36,7 +36,11 @@ export async function fetchOfficialPricing(provider:ProviderConfig,model:string)
   // 价目表里没有的模型（官方新增模型）再退回抓官方页面解析。
   let host="";try{host=new URL(provider.baseUrl||"https://api.deepseek.com").hostname;}catch{}
   if(host!=="api.deepseek.com")throw new Error("当前仅支持 DeepSeek 官方服务自动获取人民币单价；中转服务请使用其自己的报价，已有单价保持不变");
-  const response=await fetch(DEEPSEEK_PRICE_URL,{cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000)});
+  const response = await fetch(DEEPSEEK_PRICE_URL, {cache: "no-store", redirect: "error", signal: AbortSignal.timeout(15000)}).catch(() => {
+    // fetch 抛的是 TypeError("fetch failed") / DOMException，英文原文不该透到界面；
+    // 网络失败统一收敛成这句，和下面几条中文提示一个口径。
+    throw new Error("官方价格页面暂时无法访问，已有单价保持不变");
+  });
   if(!response.ok)throw new Error(`官方价格页面暂不可用（HTTP ${response.status}），已有单价保持不变`);
   const html=await response.text();if(html.length>2000000)throw new Error("官方价格页面异常，未修改单价");
   return {providerId:provider.id,model,source:DEEPSEEK_PRICE_URL,fetchedAt:new Date().toISOString(),rates:parseDeepseekPricing(html,model)};

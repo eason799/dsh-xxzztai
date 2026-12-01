@@ -70,7 +70,7 @@ npm test           # typecheck + build + check + smoke (use this before handing 
 
 - `npm run build` writes `src/generated/routes.js`, `client/styles.generated.css`, and `dist/`. These are generated; never edit or commit them.
 - The DSH dev server caches the loaded client bundle. After `npm run build`, restart the dev instance and disable the browser cache before judging UI changes.
-- `node scripts/check-i18n.mjs` is part of `npm run check`. It fails on missing English entries and duplicate keys in one dictionary file.
+- `node scripts/check-i18n.mjs` is part of `npm run check`. It fails on missing English entries, duplicate keys within one dictionary file, and the same key defined in more than one dictionary file.
 - `tsconfig.json` is type-check only (`noEmit`). It maps `next`, `next/link`, `next/navigation`, `next/server` to `client/shims/*` and `src/shims/next-server.ts`; CSS modules are declared in `client/shims/assets.d.ts`. esbuild still does the real build, so keep type-only config out of the bundle.
 - When patching files with Python, always write `newline="\n"`. Python text mode otherwise flips files to CRLF and creates huge diffs.
 - Keep pure helpers free of `node:sqlite`/server imports, or the browser bundle fails with `Could not resolve "node:sqlite"`.

@@ -23,6 +23,12 @@ export function notFound(message = "资源不存在"): NextResponse {
 }
 
 export async function readJson<T = Record<string, unknown>>(req: Request): Promise<T> {
+  // 跨站页面可以用 text/plain 表单发「简单请求」绕过 CORS 预检，把 JSON 塞进这些路由。
+  // 走到这里就意味着按 JSON 解析，所以声明了别的类型一律拒绝；multipart / 纯文本走各自的入口。
+  const contentType = req.headers.get("content-type")?.trim();
+  if (contentType && !/^application\/json\b/i.test(contentType)) {
+    throw new ApiError("请求体必须是 application/json", 415);
+  }
   try {
     const body = await req.text();
     if (!body) return {} as T;

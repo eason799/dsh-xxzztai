@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Archive, BookOpen, ListTree, ScrollText, Sprout } from "lucide-react";
+import { Archive, BookOpen, ListTree, ScrollText, ShieldCheck, Sprout } from "lucide-react";
 import { type TabItem } from "@/components/ui/kit";
 import type { EditorTab, NovelTree, TreeActions } from "@/lib/editor/types";
 import { cn } from "@/lib/ui/cn";
@@ -9,14 +9,15 @@ import { ArchiveInlinePanel } from "./ArchiveInlinePanel";
 import { ChapterTree } from "./ChapterTree";
 import { CodexPanel } from "./CodexPanel";
 import { OutlineInlinePanel } from "./OutlineInlinePanel";
+import { AssertionPanel } from "@/components/cards/AssertionPanel";
 import { EmergencePanel } from "@/components/emergence/EmergencePanel";
 import { useT } from "@/lib/i18n";
 
-/** 左栏五个标签页：目录 / 章纲 / 设定 / 档案 / 推演 */
-export type EditorLeftTab = EditorTab | "codex" | "emergence";
+/** 左栏六个标签页：目录 / 章纲 / 设定 / 档案 / 推演 / 断言 */
+export type EditorLeftTab = EditorTab | "codex" | "emergence" | "assertions";
 
 function isEditorLeftTab(value: unknown): value is EditorLeftTab {
-  return value === "toc" || value === "outline" || value === "codex" || value === "archives" || value === "emergence";
+  return value === "toc" || value === "outline" || value === "codex" || value === "archives" || value === "emergence" || value === "assertions";
 }
 
 interface LeftPanelProps {
@@ -61,7 +62,17 @@ export const LeftPanel = React.memo(function LeftPanel({
     { value: "codex", label: tr("设定"), icon: <BookOpen className="size-3.5" /> },
     { value: "archives", label: tr("档案"), icon: <Archive className="size-3.5" /> },
     { value: "emergence", label: tr("推演"), icon: <Sprout className="size-3.5" /> },
+    { value: "assertions", label: tr("断言"), icon: <ShieldCheck className="size-3.5" /> },
   ];
+
+  // 断言锚定章节用到的章序表：直接来自左栏已有的 tree，不再单独拉一次目录
+  const chapters = React.useMemo(() => {
+    if (!tree) return [];
+    return [
+      ...tree.volumes.flatMap((volume) => volume.chapters),
+      ...tree.looseChapters,
+    ].map((chapter) => ({ id: chapter.id, orderIndex: chapter.orderIndex, title: chapter.title }));
+  }, [tree]);
 
   return (
     <div data-xz-reference-sidebar className="flex h-full min-h-0 w-full min-w-0 flex-col bg-surface">
@@ -128,6 +139,11 @@ export const LeftPanel = React.memo(function LeftPanel({
         {visited.has("emergence") ? (
           <div className={tab === "emergence" ? "h-full min-h-0" : "hidden"}>
             <EmergencePanel novelId={novelId} />
+          </div>
+        ) : null}
+        {visited.has("assertions") ? (
+          <div className={tab === "assertions" ? "h-full min-h-0" : "hidden"}>
+            <AssertionPanel novelId={novelId} chapters={chapters} />
           </div>
         ) : null}
       </div>

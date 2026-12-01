@@ -9,6 +9,7 @@ import * as React from "react";
 import { Sparkles, Trash2 } from "lucide-react";
 import { Button, ConfirmDialog, Select, Sheet, Switch, useToast } from "@/components/ui/kit";
 import { CardEditorDocument, CardEditorHero, CardEditorSection as EditorSection } from "./CardEditorDocument";
+import { SettingAssertionsSection } from "./SettingAssertionsSection";
 import { FloatWindow } from "@/components/editor/FloatWindow";
 import { referenceCardInAssistant } from "@/lib/editor/hand-off";
 import { AiTextField, TagsInput, stripChapterNumber, unwrapEntity, useErrorToast } from "@/components/outline/form-kit";
@@ -216,7 +217,7 @@ export function WorldEditor({
   const body = (
     <>
       <CardEditorDocument key={`${open}:${savedId??"new"}`}>
-        <CardEditorHero kind="设定" value={draft.title} onChange={value=>update("title",value)} subtitle={subtitle} actions={<Button variant="ghost" size="sm" className="font-semibold text-[#315b80] hover:bg-[#315b80]/[0.07] hover:text-[#20496e] dark:text-[#9dc4e7] dark:hover:bg-[#9dc4e7]/10 dark:hover:text-[#c1dbee]" icon={<Sparkles className="size-3.5"/>} onClick={openAssistant}>{tr("AI 助手")}</Button>}/>
+        <CardEditorHero kind="设定" value={draft.title} onChange={value=>update("title",value)} subtitle={subtitle} actions={<Button variant="ghost" size="sm" className="font-semibold text-accent hover:bg-accent/[0.07] hover:text-accent-hover dark:text-accent dark:hover:bg-accent/10 dark:hover:text-accent-hover" icon={<Sparkles className="size-3.5"/>} onClick={openAssistant}>{tr("AI 助手")}</Button>}/>
         <ModelKeyHint />
 
         <EditorSection title="基本信息" hint={tr("先给这条设定一个能搜到的名字与归属，AI 会按分类理解它的约束力；重要程度高的设定会优先进入 AI 上下文。")}>

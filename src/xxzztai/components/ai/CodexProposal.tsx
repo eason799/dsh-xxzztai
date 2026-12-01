@@ -65,7 +65,7 @@ export function CodexProposal({
     }
     for (const [ref, id] of writtenRef.current) ids.set(ref, id);
     // 父级可能被 prepareCodexItems 映射成库里已存在的设定 id（不在本批 ids 里），单独校验
-    let dropped: string[] = [];
+    const dropped: string[] = [];
     let done = 0;
     try {
       const existingWorldIds = todo.some((item) => item.kind === "world" && item.parentRef)

@@ -49,6 +49,15 @@ function ToolbarDivider() {
   return <span className="mx-0.5 h-4 w-px shrink-0 bg-line" aria-hidden />;
 }
 
+/**
+ * 一组按钮整体换行。
+ * 窄屏（≈860px）下整条工具栏要折成两行；如果让每个按钮各自 wrap，
+ * 最后那个「分隔线」图标会单独掉到第二行，看着像漏了一个破折号。
+ */
+function ToolbarGroup({ children }: { children: React.ReactNode }) {
+  return <span className="flex shrink-0 items-center gap-0.5">{children}</span>;
+}
+
 interface ToolbarButtonProps {
   label: string;
   active?: boolean;
@@ -98,97 +107,105 @@ export function FormatToolbar({ editor, className, children }: FormatToolbarProp
 
   return (
     <div role="toolbar" aria-label={tr("格式工具栏")} className={cn("flex min-w-0 items-center gap-1", className)}>
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
-        <ToolbarButton label="撤销" disabled={!editor.can().undo()} onClick={() => editor.chain().focus().undo().run()}>
-          <Undo2 className="size-3.5" />
-        </ToolbarButton>
-        <ToolbarButton label="重做" disabled={!editor.can().redo()} onClick={() => editor.chain().focus().redo().run()}>
-          <Redo2 className="size-3.5" />
-        </ToolbarButton>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1 gap-y-0.5">
+        <ToolbarGroup>
+          <ToolbarButton label="撤销" disabled={!editor.can().undo()} onClick={() => editor.chain().focus().undo().run()}>
+            <Undo2 className="size-3.5" />
+          </ToolbarButton>
+          <ToolbarButton label="重做" disabled={!editor.can().redo()} onClick={() => editor.chain().focus().redo().run()}>
+            <Redo2 className="size-3.5" />
+          </ToolbarButton>
+        </ToolbarGroup>
 
         <ToolbarDivider />
 
-        <ToolbarButton
-          label="正文"
-          active={isParagraph}
-          className={TEXT_BUTTON_CLASS}
-          onClick={() => editor.chain().focus().setParagraph().run()}
-        >
-          {tr("正文")}
-        </ToolbarButton>
-        <ToolbarButton
-          label="标题 2"
-          active={editor.isActive("heading", { level: 2 })}
-          className={TEXT_BUTTON_CLASS}
-          onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
-        >
-          H2
-        </ToolbarButton>
-        <ToolbarButton
-          label="标题 3"
-          active={editor.isActive("heading", { level: 3 })}
-          className={TEXT_BUTTON_CLASS}
-          onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
-        >
-          H3
-        </ToolbarButton>
+        <ToolbarGroup>
+          <ToolbarButton
+            label="正文"
+            active={isParagraph}
+            className={TEXT_BUTTON_CLASS}
+            onClick={() => editor.chain().focus().setParagraph().run()}
+          >
+            {tr("正文")}
+          </ToolbarButton>
+          <ToolbarButton
+            label="标题 2"
+            active={editor.isActive("heading", { level: 2 })}
+            className={TEXT_BUTTON_CLASS}
+            onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
+          >
+            H2
+          </ToolbarButton>
+          <ToolbarButton
+            label="标题 3"
+            active={editor.isActive("heading", { level: 3 })}
+            className={TEXT_BUTTON_CLASS}
+            onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
+          >
+            H3
+          </ToolbarButton>
+        </ToolbarGroup>
 
         <ToolbarDivider />
 
-        <ToolbarButton label="加粗" active={editor.isActive("bold")} onClick={() => editor.chain().focus().toggleBold().run()}>
-          <Bold className="size-3.5" />
-        </ToolbarButton>
-        <ToolbarButton label="斜体" active={editor.isActive("italic")} onClick={() => editor.chain().focus().toggleItalic().run()}>
-          <Italic className="size-3.5" />
-        </ToolbarButton>
-        <ToolbarButton
-          label="下划线"
-          active={editor.isActive("underline")}
-          onClick={() => editor.chain().focus().toggleUnderline().run()}
-        >
-          <Underline className="size-3.5" />
-        </ToolbarButton>
-        <ToolbarButton
-          label="删除线"
-          active={editor.isActive("strike")}
-          onClick={() => editor.chain().focus().toggleStrike().run()}
-        >
-          <Strikethrough className="size-3.5" />
-        </ToolbarButton>
-        <ToolbarButton
-          label="高亮"
-          active={editor.isActive("highlight")}
-          onClick={() => editor.chain().focus().toggleHighlight().run()}
-        >
-          <Highlighter className="size-3.5" />
-        </ToolbarButton>
+        <ToolbarGroup>
+          <ToolbarButton label="加粗" active={editor.isActive("bold")} onClick={() => editor.chain().focus().toggleBold().run()}>
+            <Bold className="size-3.5" />
+          </ToolbarButton>
+          <ToolbarButton label="斜体" active={editor.isActive("italic")} onClick={() => editor.chain().focus().toggleItalic().run()}>
+            <Italic className="size-3.5" />
+          </ToolbarButton>
+          <ToolbarButton
+            label="下划线"
+            active={editor.isActive("underline")}
+            onClick={() => editor.chain().focus().toggleUnderline().run()}
+          >
+            <Underline className="size-3.5" />
+          </ToolbarButton>
+          <ToolbarButton
+            label="删除线"
+            active={editor.isActive("strike")}
+            onClick={() => editor.chain().focus().toggleStrike().run()}
+          >
+            <Strikethrough className="size-3.5" />
+          </ToolbarButton>
+          <ToolbarButton
+            label="高亮"
+            active={editor.isActive("highlight")}
+            onClick={() => editor.chain().focus().toggleHighlight().run()}
+          >
+            <Highlighter className="size-3.5" />
+          </ToolbarButton>
+        </ToolbarGroup>
 
         <ToolbarDivider />
 
-        <ToolbarButton
-          label="无序列表"
-          active={editor.isActive("bulletList")}
-          onClick={() => editor.chain().focus().toggleBulletList().run()}
-        >
-          <List className="size-3.5" />
-        </ToolbarButton>
-        <ToolbarButton
-          label="有序列表"
-          active={editor.isActive("orderedList")}
-          onClick={() => editor.chain().focus().toggleOrderedList().run()}
-        >
-          <ListOrdered className="size-3.5" />
-        </ToolbarButton>
-        <ToolbarButton
-          label="引用"
-          active={editor.isActive("blockquote")}
-          onClick={() => editor.chain().focus().toggleBlockquote().run()}
-        >
-          <Quote className="size-3.5" />
-        </ToolbarButton>
-        <ToolbarButton label="分隔线" onClick={() => editor.chain().focus().setHorizontalRule().run()}>
-          <Minus className="size-3.5" />
-        </ToolbarButton>
+        <ToolbarGroup>
+          <ToolbarButton
+            label="无序列表"
+            active={editor.isActive("bulletList")}
+            onClick={() => editor.chain().focus().toggleBulletList().run()}
+          >
+            <List className="size-3.5" />
+          </ToolbarButton>
+          <ToolbarButton
+            label="有序列表"
+            active={editor.isActive("orderedList")}
+            onClick={() => editor.chain().focus().toggleOrderedList().run()}
+          >
+            <ListOrdered className="size-3.5" />
+          </ToolbarButton>
+          <ToolbarButton
+            label="引用"
+            active={editor.isActive("blockquote")}
+            onClick={() => editor.chain().focus().toggleBlockquote().run()}
+          >
+            <Quote className="size-3.5" />
+          </ToolbarButton>
+          <ToolbarButton label="分隔线" onClick={() => editor.chain().focus().setHorizontalRule().run()}>
+            <Minus className="size-3.5" />
+          </ToolbarButton>
+        </ToolbarGroup>
       </div>
       {children ? <div className="shrink-0">{children}</div> : null}
     </div>

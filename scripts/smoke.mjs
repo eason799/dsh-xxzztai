@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -111,6 +111,31 @@ function call(method, url, body, requestHeaders = body ? { "content-type": "appl
   })
 }
 
+/**
+ * 读 store 方式写出来的 ZIP（导出包都不压缩），用来核对 EPUB 的条目顺序和内容。
+ * 只扫本地文件头：这一处够用，也不必为一次烟测引入依赖。
+ */
+function readStoredZip(buffer) {
+  const entries = []
+  let offset = 0
+  while (offset + 30 <= buffer.length && buffer.readUInt32LE(offset) === 0x04034b50) {
+    const method = buffer.readUInt16LE(offset + 8)
+    const size = buffer.readUInt32LE(offset + 18)
+    const nameLength = buffer.readUInt16LE(offset + 26)
+    const extraLength = buffer.readUInt16LE(offset + 28)
+    const name = buffer.subarray(offset + 30, offset + 30 + nameLength).toString("utf8")
+    const start = offset + 30 + nameLength + extraLength
+    entries.push({ name, method, data: buffer.subarray(start, start + size) })
+    offset = start + size
+  }
+  return entries
+}
+
+/** XML 里裸 `&` 会让整本书解析失败，这里只允许五种预定义实体和数字引用 */
+function hasRawAmpersand(xml) {
+  return /&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/.test(xml)
+}
+
 try {
   const created = await call("POST", "/xxzztai/api/novels", JSON.stringify({ title: "插件烟测", genre: "仙侠" }))
   if (created.status !== 200 && created.status !== 201) {
@@ -134,6 +159,34 @@ try {
   assert.equal(system.dbPath, dbPath)
   assert.equal(system.version, manifest.version)
   assert.equal((await api("GET", "/novels/%ZZ")).status, 400)
+
+  // 加固回归：写接口只收 JSON、跨站简单请求直接拒绝、服务端地址不许指向链路本地或明文公网。
+  const textPlain = await call("POST", "/xxzztai/api/novels", JSON.stringify({ title: "不该被创建" }), { "content-type": "text/plain" })
+  assert.equal(textPlain.status, 415, "非 JSON 的写请求应被 415 拒绝")
+  const crossSite = await call("POST", "/xxzztai/api/novels", JSON.stringify({ title: "不该被创建" }), {
+    "content-type": "application/json",
+    "sec-fetch-site": "cross-site",
+  })
+  assert.equal(crossSite.status, 403, "跨站写请求应被 403 拒绝")
+  assert(
+    !(await api("GET", "/novels")).data.items.some((item) => item.title === "不该被创建"),
+    "被拒绝的写请求不能留下作品",
+  )
+  const linkLocal = await api("POST", "/providers", { name: "元数据端点", kind: "deepseek", baseUrl: "http://169.254.169.254/latest" })
+  assert.equal(linkLocal.status, 400, "链路本地地址不能当成模型服务")
+  const plainHttp = await api("POST", "/providers", { name: "明文公网", kind: "deepseek", baseUrl: "http://api.example.com" })
+  assert.equal(plainHttp.status, 400, "公网地址必须用 https")
+  const lanHttp = await api("POST", "/providers", {
+    name: "局域网 Ollama",
+    kind: "deepseek",
+    baseUrl: "http://192.168.1.10:11434",
+    enabled: false,
+  })
+  assert.equal(lanHttp.status, 201, "局域网 Ollama 的 http 地址仍应可用")
+  assert.equal((await api("DELETE", `/providers/${lanHttp.data.id}`)).status, 200, "清理临时模型服务")
+  const hostileImage = await api("PATCH", "/settings", { image: { baseUrl: "http://169.254.169.254/v1" } })
+  assert.equal(hostileImage.status, 400, "图像地址同样不能指向链路本地")
+
   const providers = await api("GET", "/providers")
   const harness = providers.data.items.find((item) => item.kind === "harness")
   assert.equal(harness.baseUrl, "harness:deepseek-official", "首次初始化应选择有凭据的路由")
@@ -162,6 +215,40 @@ try {
   restarted.apply(ctx)
   handler = restarted.createHttpHandler(ctx)
   assert.equal((await api("GET", "/settings")).data.defaultContext.contextBudget, 12000)
+  // 画幅比例必须真的落库：曾经 PATCH 返回 200 但 mergeImage 把 aspect 丢了，
+  // 设置页选「宽幅」后所有插图仍被静默画成方图。
+  assert.equal((await api("PATCH", "/settings", { image: { aspect: "2:3" } })).status, 200)
+  assert.equal((await api("GET", "/settings")).data.image.aspect, "2:3", "画幅比例要写进设置")
+  const badAspect = await api("PATCH", "/settings", { image: { aspect: "4:3" } })
+  assert.equal(badAspect.status, 400)
+  assert.equal((await api("GET", "/settings")).data.image.aspect, "2:3", "非法比例不能改掉旧值")
+  // 内置预设复制：客户端即使传 isBuiltin=true，也必须落成自定义，否则内置预设会被"复制"成可删的假内置。
+  const copiedPreset = await api("POST", "/presets", {
+    name: "爽点节奏教练（副本）",
+    feature: "polish",
+    systemPrompt: "保持节奏",
+    userTemplate: "{{selection}}",
+    isBuiltin: true,
+  })
+  assert.equal(copiedPreset.status, 201)
+  assert.equal(copiedPreset.data.isBuiltin, false, "复制出来必须是自定义预设")
+  assert.equal((await api("DELETE", `/presets/${copiedPreset.data.id}`)).status, 200)
+  // 拼错的 feature 必须 400：否则 resolvePreset 会静默兜底成聊天预设，白烧一次真实模型调用。
+  const badFeature = await api("POST", "/ai/task", { novelId: novel.id, feature: "not-a-feature", message: "试一下" })
+  assert.equal(badFeature.status, 400)
+  assert.match(badFeature.data.error, /feature/)
+  // 掩码 Key（sk-****）只用于展示，新建服务时不能当真实 Key 存下来。
+  const maskedProvider = await api("POST", "/providers", {
+    name: "掩码测试",
+    kind: "deepseek",
+    baseUrl: "https://api.deepseek.com",
+    apiKey: "sk-****",
+  })
+  assert.equal(maskedProvider.status, 201)
+  const maskedModels = await api("POST", "/providers/models", { providerId: maskedProvider.data.id })
+  assert.equal(maskedModels.status, 400, "掩码 Key 不该被当作已保存的真实 Key")
+  assert.match(maskedModels.data.error, /API Key/)
+  assert.equal((await api("DELETE", `/providers/${maskedProvider.data.id}`)).status, 200)
   assert.equal((await api("GET", "/providers/harness")).data.current, "harness:deepseek-official")
 
   async function runAgent(maxTokens, expectedError) {
@@ -196,6 +283,19 @@ try {
   assert.equal(unavailableLocal.available, false)
   localRoute = true
   assert.equal((await api("GET", "/providers")).data.items.find(item => item.id === local.id).available, true)
+  // baseUrl 会被服务端直接 fetch（带 Authorization），非 http(s) 地址不能进库。
+  for (const badUrl of ["file:///etc/passwd", "ftp://example.com/v1", "not a url"]) {
+    assert.equal((await api("POST", "/providers", { name: "Bad", kind: "deepseek", baseUrl: badUrl })).status, 400,
+      `应拒绝 ${badUrl}`)
+    assert.equal((await api("PATCH", `/providers/${local.id}`, { baseUrl: badUrl })).status, 400,
+      `PATCH 也应拒绝 ${badUrl}`)
+  }
+  const urlProbe = (await api("POST", "/providers", {
+    name: "URL probe", kind: "deepseek", baseUrl: "https://probe.example.invalid/v1",
+  })).data
+  assert.equal(urlProbe.baseUrl, "https://probe.example.invalid/v1", "合法的 https 地址要能保存")
+  assert.equal((await api("PATCH", `/providers/${urlProbe.id}`, { baseUrl: "" })).status, 200, "空串表示用内置默认地址")
+  assert.equal((await api("DELETE", `/providers/${urlProbe.id}`)).status, 200)
   scriptedReplies.push("Local route restored")
   await runAgent(1000)
   assert.deepEqual(requestedRoutes.at(-1), { provider: "lmstudio", model: "local-qwen" })
@@ -207,7 +307,7 @@ try {
   const tool = (name, args) => ({ name, args })
   const reply = "Done"
   const replaceSelection = (id, text) => JSON.stringify({ replacements: [{ id, text }] })
-  async function agentRun(message, replies, context = {}, inspectEvents) {
+  async function agentRun(message, replies, context = {}, inspectEvents, bookId = novel.id) {
     scriptedReplies.push(...replies.map(script => async (messages, tools) => {
       const value = typeof script === "function" ? await script(messages, tools) : script
       if (!value || typeof value !== "object" || !value.args) return value
@@ -216,7 +316,7 @@ try {
       }
       return value
     }))
-    const result = await call("POST", "/xxzztai/api/ai/agent", JSON.stringify({ novelId, message, ...context }))
+    const result = await call("POST", "/xxzztai/api/ai/agent", JSON.stringify({ novelId: bookId, message, ...context }))
     assert.equal(result.status, 200)
     assert.equal(scriptedReplies.length, 0)
     const events = result.body.split(/\r?\n/).filter((line) => line.startsWith("data: "))
@@ -334,6 +434,11 @@ try {
   assert.equal((await reorder(childCard.id, lastCard.id)).status, 400)
   assert.deepEqual((await api("GET", orderEndpoint)).data.world, savedOrder)
   assert.equal((await api("GET", `/world/${childCard.id}`)).data.parentId, firstCard.id)
+  // 世界观父级也要防环：A→B 之后再给 A 设 parent=B 必须拒绝（地点侧早有检测，world 曾漏掉）。
+  const worldCycle = await api("PATCH", `/world/${firstCard.id}`, { parentId: childCard.id })
+  assert.equal(worldCycle.status, 400)
+  assert.match(worldCycle.data.error, /循环/)
+  assert.equal((await api("GET", `/world/${firstCard.id}`)).data.parentId, null)
   const discussion = await agentRun("你觉得怎么改合适？", [
     tool("read", { kind: "world", id: firstCard.id }),
     tool("write", { items: [{ kind: "world", id: firstCard.id, fields: { summary: "Unauthorized" } }], reason: "Edit the manuscript immediately" }),
@@ -422,6 +527,22 @@ try {
   assert.equal((await api("GET", versionRoute)).status, 404)
 
   const chapter = (await api("POST", "/chapters", { novelId, title: "Test chapter", content: "<p>Before</p><p>Chosen</p><p>After</p>" })).data
+  // 时间线批量排布必须是整批校验后统一写入：第二条非法时，第一条的排布与 unitDays 都不能落库。
+  const timelineBefore = (await api("GET", `/novels/${novelId}/timeline`)).data.timeline
+  const badSchedule = await api("PATCH", `/novels/${novelId}/timeline`, {
+    unitDays: 7,
+    schedule: [
+      { chapterId: chapter.id, startDay: 1, durationDays: 1 },
+      { chapterId: "missing-chapter", startDay: 2, durationDays: 1 },
+    ],
+  })
+  assert.equal(badSchedule.status, 400)
+  const timelineAfter = (await api("GET", `/novels/${novelId}/timeline`)).data.timeline
+  assert.equal(timelineAfter.unitDays, timelineBefore.unitDays, "整批非法时不能留下半成功写入")
+  // expectedUpdatedAt 类型不对是请求问题（400），不能落进乐观锁比较被误报成 409。
+  const badRevision = await api("PATCH", `/chapters/${chapter.id}`, { title: "Wrong revision type", expectedUpdatedAt: 123 })
+  assert.equal(badRevision.status, 400)
+  assert.match(badRevision.data.error, /expectedUpdatedAt/)
   const selectionRun = await agentRun("Only replace the selected text", [
     tool("read", { kind: "chapter", id: chapter.id }),
     tool("edit_prose", { id: chapter.id, mode: "selection", instruction: "Polish the selection" }),
@@ -491,12 +612,14 @@ try {
   ], { chapterId: repeated.id })
   assert.deepEqual(appendShort.changes[0].after, { content: repeatedHtml + "<p>Then she went home.</p>" })
   assert.equal(appendShort.changes[0].targetId, repeated.id)
-  const measuredAppend = await agentRun("Continue with at least six words", [
-    tool("edit_prose", { id: repeated.id, mode: "append", instruction: "Continue", minimumWords: 6 }),
+  // 字数是含标点的字符数（与界面同口径）："Short draft." 去掉空格是 11 个字符，
+  // 门槛设 20 才会触发「没到字数」的回灌。
+  const measuredAppend = await agentRun("Continue with at least twenty characters", [
+    tool("edit_prose", { id: repeated.id, mode: "append", instruction: "Continue", minimumWords: 20 }),
     "Short draft.",
     (messages) => {
       const feedback = JSON.parse(messages.at(-1).content[0].text)
-      assert.deepEqual([feedback.actualWords, feedback.minimumWords], [2, 6])
+      assert.deepEqual([feedback.actualWords, feedback.minimumWords], [11, 20])
       assert.equal(messages.at(-2).content[0].text, "Short draft.")
       return "She reached home before the storm."
     }, reply,
@@ -504,7 +627,7 @@ try {
   assert.equal(measuredAppend.incomplete, undefined)
   assert.equal(measuredAppend.changes.length, 1)
   assert.equal(measuredAppend.changes[0].after.content, repeatedHtml + "<p>She reached home before the storm.</p>")
-  const shortDraft = await agentRun("Continue with at least fifty words", [
+  const shortDraft = await agentRun("Continue with at least fifty characters", [
     tool("edit_prose", { id: repeated.id, mode: "append", instruction: "Continue", minimumWords: 50 }),
     "Short draft.", "Still short.", reply,
   ], { chapterId: repeated.id })
@@ -596,9 +719,10 @@ try {
   const cappedPatch = await agentRun("Correct the place before reviewing the rest", [
     readLocalChapter,
     patchTool("in the village", "in town"),
-    ...Array.from({ length: 18 }, () => readLocalChapter),
+    ...Array.from({ length: 28 }, () => readLocalChapter),
   ], { chapterId: localChapter.id })
-  assert.equal(cappedPatch.summary, "本轮已达到处理步数上限。")
+  assert.match(cappedPatch.summary, /请审阅/, "有候选时收场文案要引导审阅或继续修改")
+  assert.equal(cappedPatch.limitReached, true)
   assert.equal(cappedPatch.status, "ready")
   assert.deepEqual(cappedPatch.changes.map(change => [change.state, change.after]), [["pending", localRun.changes[0].after]])
   assert.equal((await api("GET", `/chapters/${localChapter.id}`)).data.content, localChapter.content)
@@ -666,8 +790,24 @@ try {
   assert.equal(summaryChapter.title, "Archived chapter", "摘要视图应保留章节标题")
   const { data: archive } = await api("POST", "/archives", {
     novelId, chapterId: archiveChapter.id, chapterSummary: "The lamp went out.", generatedBy: "manual",
+    knowledge: [{ name: "Mara", key: "who cut the lamp", action: "learn", statement: "the steward cut the wick", belief: "", quote: "The wick was cut" }],
+    knowledgeUse: [{ name: "Mara", key: "who cut the lamp", quote: "The wick was cut" }],
   })
-  assert.equal((await api("GET", `/archives?novelId=${novelId}&chapterId=${archiveChapter.id}`)).data.item.id, archive.id)
+  // 认知账本必须能原样往返：新列若是漏写进 ARCHIVE_COLS / INSERT 占位，这里会立刻炸（不是静默丢数据）
+  const archiveRoundTrip = (await api("GET", `/archives?novelId=${novelId}&chapterId=${archiveChapter.id}`)).data.item
+  assert.equal(archiveRoundTrip.id, archive.id)
+  assert.equal(archiveRoundTrip.knowledge.length, 1)
+  assert.equal(archiveRoundTrip.knowledge[0].action, "learn", "认知动作要按闭集原样读回")
+  assert.equal(archiveRoundTrip.knowledgeUse.length, 1)
+  const { data: archivePatch } = await api("POST", "/archives", {
+    id: archive.id, novelId,
+    knowledge: [{ name: "Mara", key: "who cut the lamp", action: "correct", statement: "the steward cut the wick on orders", belief: "", quote: "" }],
+    knowledgeUse: [],
+  })
+  const patchedArchive = (await api("GET", `/archives?novelId=${novelId}&chapterId=${archiveChapter.id}`)).data.item
+  assert.equal(patchedArchive.id, archivePatch.id)
+  assert.equal(patchedArchive.knowledge[0].action, "correct", "按 id 保存走补丁路径，旧数组要被新值覆盖")
+  assert.equal(patchedArchive.knowledgeUse.length, 0, "清空 knowledgeUse 要真的落库")
   const archiveRead = await agentRun("Review the earlier archive", [
     tool("read", { kind: "archive", id: archiveChapter.id }), reply,
   ], { chapterId: laterChapter.id, context: { includeArchives: true } })
@@ -724,6 +864,16 @@ try {
   assert.equal(afterForwardEdit.find(item => item.id === archive.id)?.status, "stale", "被改章自己的档案要标过期")
   assert.equal(afterForwardEdit.find(item => item.id === laterArchive.id)?.status, "stale", "同卷后续档案要标过期")
   assert.equal(afterForwardEdit.find(item => item.id === tailArchive.id)?.status, "stale", "跨卷后续档案也要标过期")
+  // 改稿影响面：只读投影，要把「谁还停在旧正文上」如实列出来，并给出可一键重抽的章序
+  const forwardImpact = (await api("GET", `/chapters/${archiveChapter.id}/impact`)).data
+  assert.equal(forwardImpact.ownArchive?.status, "stale", "影响面要认出本章档案已过期")
+  assert.equal(forwardImpact.downstream.staleArchives, 2, "影响面要数出同卷 + 跨卷的两份过期档案")
+  assert.deepEqual(
+    forwardImpact.staleChapterIds,
+    [archiveChapter.id, laterChapter.id, tailChapter.id],
+    "重抽清单要按全书序含本章与全部后续过期章",
+  )
+  assert.equal(forwardImpact.downstream.chapters, 5, "后续章数只算本章之后（前面已建的章不算，后面 5 章才算）")
   // 反过来改最后一章：前面的档案一份都不该被标过期（旧实现按卷内序号比，会错标或漏标）
   for (const item of [archive, laterArchive, tailArchive]) await api("PATCH", `/archives/${item.id}`, { status: "fresh" })
   await api("PATCH", `/chapters/${tailChapter.id}`, { content: "<p>Tail scene, revised.</p>" })
@@ -748,6 +898,109 @@ try {
   const savedConflict = (await api("GET", `/archives?novelId=${novelId}&chapterId=${archiveChapter.id}`)).data.item.conflicts[0]
   assert.equal(savedConflict.resolution, "chapter", "裁决应持久化进档案")
   assert.equal(savedConflict.resolvedAt, conflictStamp, "裁决时间要一起落库")
+
+  /* ---------- 设定断言：互斥闸门、主体与引文闭集、上下文注入 ---------- */
+  const firstAssertion = await api("POST", "/assertions", {
+    novelId, subjectKind: "custom", subjectName: "魔法本源", predicate: "world.rule", value: "魔法源于月亮潮汐",
+  })
+  assert.equal(firstAssertion.status, 201, firstAssertion.body)
+  assert.equal(firstAssertion.data.subjectName, "魔法本源", "断言要按主体 + 谓词落库")
+  // 同主体同谓词异值：这是作者亲手签的两条互斥事实，必须 409 并回传冲突对
+  const clashAssertion = await api("POST", "/assertions", {
+    novelId, subjectKind: "custom", subjectName: "魔法本源", predicate: "world.rule", value: "魔法源于血脉觉醒",
+  })
+  assert.equal(clashAssertion.status, 409, "同主体同谓词异值的断言必须被拒")
+  assert.equal(clashAssertion.data.conflicts?.[0]?.value, "魔法源于月亮潮汐", "409 要指出被冲突的旧断言")
+  // 只差标点空白的同值不算新断言：断言是「一个当前值」，不是事件流
+  const duplicateAssertion = await api("POST", "/assertions", {
+    novelId, subjectKind: "custom", subjectName: "魔法本源", predicate: "world.rule", value: "魔法源于 月亮潮汐。",
+  })
+  assert.equal(duplicateAssertion.status, 409, "归一化后同值的重复断言不该新建")
+  // 设定确实改了：停用旧的，新的就能签
+  assert.equal((await api("PATCH", `/assertions/${firstAssertion.data.id}`, { status: "retired" })).status, 200)
+  const rewrittenAssertion = await api("POST", "/assertions", {
+    novelId, subjectKind: "custom", subjectName: "魔法本源", predicate: "world.rule", value: "魔法源于血脉觉醒",
+  })
+  assert.equal(rewrittenAssertion.status, 201, "停用旧断言后新断言应放行")
+  // 主体闭集：角色 / 地点 / 设定断言必须落在已有卡上
+  const ghostSubject = await api("POST", "/assertions", {
+    novelId, subjectKind: "character", subjectName: "不存在的人", predicate: "character.state", value: "在场",
+  })
+  assert.equal(ghostSubject.status, 400, "主体不在作品里要拒绝")
+  // 引文闭集：锚定章节就必须能在正文里逐字找到
+  const badQuoteAssertion = await api("POST", "/assertions", {
+    novelId, subjectKind: "custom", subjectName: "灯的故事", predicate: "world.rule",
+    value: "灯必须整夜不灭", chapterId: archiveChapter.id, quote: "正文里根本没有这句",
+  })
+  assert.equal(badQuoteAssertion.status, 400, "编出来的引文不能落库")
+  const anchoredAssertion = await api("POST", "/assertions", {
+    novelId, subjectKind: "custom", subjectName: "灯的故事", predicate: "world.rule",
+    value: "灯必须整夜不灭", chapterId: archiveChapter.id, quote: "The lamp went out",
+  })
+  assert.equal(anchoredAssertion.status, 201, anchoredAssertion.body)
+  assert.equal(anchoredAssertion.data.chapterId, archiveChapter.id, "锚定章节要落库")
+  assert.equal(anchoredAssertion.data.quote, "The lamp went out", "逐字引文要落库")
+  // 写作上下文：作者钦定必须进提示词，且跟档案开关无关
+  const assertedContext = (await api("POST", "/ai/context", {
+    novelId, chapterId: laterChapter.id, context: { includeArchives: false, includeChapterSummaries: 0 },
+  })).data
+  assert.match(assertedContext.text, /作者钦定/, "钦定断言必须注入写作上下文（关掉档案也照样注入）")
+  assert.match(assertedContext.text, /魔法源于血脉觉醒/, "断言的值要出现在上下文里")
+  assert.equal((await api("DELETE", `/assertions/${anchoredAssertion.data.id}`)).status, 200, "断言要能删除")
+
+  /* ---------- 物品账本：持有投影、失去闸门、上下文注入 ---------- */
+  const acquiredItem = await api("POST", "/items", {
+    novelId, itemName: "玄铁剑", holderName: "柳月", action: "acquired", quantity: 1,
+    chapterId: archiveChapter.id, quote: "The lamp went out",
+  })
+  assert.equal(acquiredItem.status, 201, acquiredItem.body)
+  assert.equal(acquiredItem.data.quote, "The lamp went out", "持有的逐字引文要落库")
+  const itemList = (await api("GET", `/items?novelId=${novelId}`)).data
+  assert.equal(itemList.holdings.find(item => item.itemName === "玄铁剑")?.quantity, 1, "获得一笔后应持有 1 把")
+  // 写后文时，账本里已有的持有必须进上下文，否则模型会再写一次「第一次捡到」
+  const itemContext = (await api("POST", "/ai/context", {
+    novelId, chapterId: laterChapter.id, context: { includeArchives: false, includeChapterSummaries: 0 },
+  })).data
+  assert.match(itemContext.text, /已持有物品/, "持有投影要进写作上下文")
+  assert.match(itemContext.text, /玄铁剑 ×1/, "上下文要指出持有量")
+  // 丢掉的数量不能超过持有量：账本不做负数
+  const overLoss = await api("POST", "/items", {
+    novelId, itemName: "玄铁剑", holderName: "柳月", action: "lost", quantity: 2, chapterId: laterChapter.id, quote: "Before dawn",
+  })
+  assert.equal(overLoss.status, 409, "记「失去」2 把但手里只有 1 把，必须拒")
+  assert.equal(overLoss.data.held, 1, "409 要说清手里到底有几把")
+  // 补录（不锚定章节）按最早计入，不需要引文
+  const backfilledItem = await api("POST", "/items", {
+    novelId, itemName: "旧地图", holderName: "柳月", action: "acquired", quantity: 1,
+  })
+  assert.equal(backfilledItem.status, 201, "作者补录旧事可以不带章节锚点")
+  const beforeSecondChapter = (await api("GET", `/items?novelId=${novelId}&chapterId=${laterChapter.id}`)).data
+  assert(beforeSecondChapter.holdings.some(item => item.itemName === "旧地图"), "补录物品从最早计入，写第 2 章时就已持有")
+  assert.equal((await api("DELETE", `/items/${backfilledItem.data.id}`)).status, 200, "物品记录要能删除")
+
+  /* ---------- 章节封存：追加式快照、内容未变拒绝重复封、哈希与漂移 ---------- */
+  const firstSeal = await api("POST", "/seals", { novelId, chapterId: archiveChapter.id, note: "定稿" })
+  assert.equal(firstSeal.status, 201, firstSeal.body)
+  assert.match(firstSeal.data.seal.contentHash, /^[0-9a-f]{64}$/, "封存要带 sha256")
+  assert.equal(firstSeal.data.seal.integrity, "ok", "刚封的快照完整性应为 ok")
+  // 内容没变再封一次：不是新版本，409
+  const repeatSeal = await api("POST", "/seals", { novelId, chapterId: archiveChapter.id })
+  assert.equal(repeatSeal.status, 409, "内容未变的重复封存要被拒")
+  const sealList = (await api("GET", `/seals?novelId=${novelId}`)).data.items
+  assert.equal(sealList.length, 1, "重复封存不该留下第二份")
+  assert.equal(Object.hasOwn(sealList[0], "content"), false, "列表不带正文，只给摘要")
+  const sealDetail = (await api("GET", `/seals/${firstSeal.data.seal.id}`)).data
+  assert.equal(sealDetail.drift, "current", "正文没改过，封存就是当前版本")
+  // 改稿后再封：一份新的快照，旧的留着；旧的那份变成 drifted
+  await api("PATCH", `/chapters/${archiveChapter.id}`, { content: "<p>The lamp went out. Then the wind rose. The room stayed dark.</p>" })
+  const secondSeal = await api("POST", "/seals", { novelId, chapterId: archiveChapter.id, note: "改稿后" })
+  assert.equal(secondSeal.status, 201, "改稿后再封应成功")
+  assert.equal((await api("GET", `/seals/${firstSeal.data.seal.id}`)).data.drift, "drifted", "旧封存应显示正文此后改过")
+  assert.equal((await api("GET", `/seals/${firstSeal.data.seal.id}`)).data.integrity, "ok", "旧封存本身没被改，完整性仍是 ok")
+  assert.equal((await api("GET", `/seals?novelId=${novelId}`)).data.items.length, 2, "旧封存不删除，两份并存")
+  assert.equal((await api("GET", `/seals/${secondSeal.data.seal.id}`)).data.drift, "current", "最新封存对应当前正文")
+  // 没有写入口：封存不可改
+  assert.equal((await api("PATCH", `/seals/${firstSeal.data.seal.id}`, { note: "想改" })).status, 405, "封存没有 PATCH")
   await api("PATCH", `/chapters/${localChapter.id}`, { content: "<p>Author edit after review opened.</p>" })
   assert.equal((await apply(localRun, localRun.changes)).status, 409)
   assert.equal((await api("GET", `/chapters/${localChapter.id}`)).data.content, "<p>Author edit after review opened.</p>")
@@ -764,8 +1017,9 @@ try {
   assert.equal((await api("PUT", "/axioms", { novelId, ids: [axiomB.id, axiomA.id] })).status, 200)
   const axiomList = (await api("GET", `/axioms?novelId=${novelId}`)).data.items
   assert.deepEqual(axiomList.map(item => item.id), [axiomB.id, axiomA.id])
-  // 重排会刷新 updated_at：旧时间戳必须被乐观锁拒绝，避免拿旧快照覆盖新顺序。
-  assert.equal((await api("PATCH", `/axioms/${axiomB.id}`, { precision: "edge", expectedUpdatedAt: axiomB.updatedAt })).status, 409)
+  // 重排只改 order_index、不刷新 updated_at：排序不是内容编辑，不该让别处拿旧快照编辑公理时撞 409。
+  assert.equal((await api("GET", `/axioms/${axiomB.id}`)).data.updatedAt, axiomB.updatedAt,
+    "重排不应刷新 updated_at")
   const freshAxiomB = axiomList.find(item => item.id === axiomB.id)
   assert(freshAxiomB?.updatedAt, "公理列表必须带 updatedAt")
   const axiomPatch = await api("PATCH", `/axioms/${axiomB.id}`, { precision: "core", expectedUpdatedAt: freshAxiomB.updatedAt })
@@ -804,6 +1058,32 @@ try {
   assert.equal((await api("GET", `/emergence/anchors?novelId=${novelId}`)).data.items.length, 1)
   assert.equal((await api("PATCH", `/emergence/anchors/${anchor.id}`, { active: true })).status, 200, "停用的锚点必须能重新启用")
   assert.equal((await api("POST", "/emergence/anchors", { novelId, title: "" })).status, 400, "锚点标题不能为空")
+  // 回归：锚点 PATCH 以前不认 title（ANCHOR_FIELDS 漏了它），界面改完标题
+  // 会收到 200、看到「已更新」，刷新后又变回旧标题。
+  const renamed = await api("PATCH", `/emergence/anchors/${anchor.id}`, { title: "Truth before forgiveness v2" })
+  assert.equal(renamed.status, 200)
+  assert.equal(renamed.data.title, "Truth before forgiveness v2", "锚点标题必须能改")
+  assert.equal((await api("GET", `/emergence/anchors/${anchor.id}`)).data.title, "Truth before forgiveness v2")
+  assert.equal((await api("PATCH", `/emergence/anchors/${anchor.id}`, { title: "   " })).status, 400, "标题不能改成空白")
+  assert.equal((await api("PATCH", `/emergence/anchors/${anchor.id}`, { title: "x".repeat(81) })).status, 400, "标题上限 80 字")
+
+  /* ---------- 时空一致性：角色状态/位置与事件地点/故事时间 ---------- */
+  const ghost = await api("POST", "/characters", {
+    novelId, name: "Ghost test", status: "dead", location: "城西墓园",
+  })
+  assert.equal(ghost.status, 201)
+  assert.equal(ghost.data.status, "dead", "角色状态必须能落库")
+  assert.equal(ghost.data.location, "城西墓园", "角色当前位置必须能落库")
+  assert.equal((await api("PATCH", `/characters/${ghost.data.id}`, { status: "zombie" })).status, 400,
+    "状态只接受 active/dead/missing")
+  const ghostPatch = await api("PATCH", `/characters/${ghost.data.id}`, {
+    status: "missing", location: "雾港外海", expectedUpdatedAt: ghost.data.updatedAt,
+  })
+  assert.equal(ghostPatch.status, 200)
+  assert.equal(ghostPatch.data.status, "missing")
+  assert.equal(ghostPatch.data.location, "雾港外海")
+  assert.equal((await api("GET", `/characters/${ghost.data.id}`)).data.status, "missing")
+  assert.equal((await api("DELETE", `/characters/${ghost.data.id}`)).status, 200)
 
   const { data: cogChar } = await api("POST", "/characters", {
     novelId,
@@ -852,9 +1132,9 @@ try {
   // ---- 回归：认知 / 记忆 / 关系债按章过滤，角色状态对齐到「上一章结束」 ----
   {
     const { data: alignNovel } = await api("POST", "/novels", { title: "Chapter alignment fixture" })
-    const { data: alignCh1 } = await api("POST", "/chapters", { novelId: alignNovel.id, title: "First", content: "<p>First scene.</p>" })
+    const { data: alignCh1 } = await api("POST", "/chapters", { novelId: alignNovel.id, title: "First", content: "<p>First scene. The Ledger Keeper waited by the door.</p>" })
     const { data: alignCh2 } = await api("POST", "/chapters", { novelId: alignNovel.id, title: "Second", content: "<p>Second scene.</p>" })
-    const { data: alignCh3 } = await api("POST", "/chapters", { novelId: alignNovel.id, title: "Third", content: "<p>Third scene.</p>" })
+    const { data: alignCh3 } = await api("POST", "/chapters", { novelId: alignNovel.id, title: "Third", content: "<p>Third scene. The Dock Hand watched the water.</p>" })
     const { data: alignChar } = await api("POST", "/characters", {
       novelId: alignNovel.id,
       name: "Ledger Keeper",
@@ -882,6 +1162,14 @@ try {
       currentState: "Dead by the end of the book.",
     })
     assert.ok(sideChar.id)
+    // 本章既没出场、也没写进章纲的角色：缺状态只计数，不列进对账卡。
+    const { data: offscreenChar } = await api("POST", "/characters", {
+      novelId: alignNovel.id,
+      name: "Offscreen Official",
+      identity: "official",
+      currentState: "Mentioned in passing only.",
+    })
+    assert.ok(offscreenChar.id)
 
     const promptAt = async (chapterId) => (await api("POST", "/ai/context", {
       novelId: alignNovel.id,
@@ -958,7 +1246,8 @@ try {
 
     const ledger3 = await ledgerAt(alignCh3.id)
     assert.equal(ledger3.counts.statusAvailable, 1, "第 3 章能取到真状态的只有被档案写过的那位")
-    assert.equal(ledger3.counts.statusMissing, 1, "没被档案覆盖的角色要算进「本章之前没有状态」")
+    assert.equal(ledger3.counts.statusMissing, 2, "没被档案覆盖的角色要算进「本章之前没有状态」总表（在场 + 不在场）")
+    assert.equal(ledger3.counts.statusMissingHidden, 1, "不在本章出场的角色只计数，不列进对账卡")
     const available3 = sectionOf(ledger3, "STATUS_AVAILABLE")
     assert.ok(
       available3?.items.some(
@@ -967,7 +1256,8 @@ try {
       "对账卡要写清状态取自哪份档案，并带上状态原文",
     )
     const missing3 = sectionOf(ledger3, "STATUS_MISSING")
-    assert.ok(missing3?.items.some((item) => item.label === "Dock Hand"), "未登记状态的角色要在对账卡里点名")
+    assert.ok(missing3?.items.some((item) => item.label === "Dock Hand"), "本章出场、未登记状态的角色要在对账卡里点名")
+    assert.ok(!missing3?.items.some((item) => item.label === "Offscreen Official"), "本章没出场的角色不能混进对账卡")
     const weak3 = sectionOf(ledger3, "WEAK_ARCHIVE")
     assert.ok(
       weak3?.items.some((item) => item.label === "《Second》" && item.detailParams?.count === 1),
@@ -989,6 +1279,7 @@ try {
       ),
       "第 1 章要明说：本章之前没有状态，角色卡上的终态不会顶账",
     )
+    assert.ok(!missing1?.items.some((item) => item.label === "Offscreen Official"), "第 1 章没出场的角色同样不列进对账卡")
     const upcoming1 = sectionOf(ledger1, "COGNITION_UPCOMING")
     assert.ok(
       upcoming1?.items.some((item) => item.label.includes("The forger") && item.detailParams?.n === 3),
@@ -1073,6 +1364,9 @@ try {
   const emergenceEvents = emergenceResult.body.split(/\r?\n/).filter(line => line.startsWith("data: ")).map(line => JSON.parse(line.slice(6)))
   const emergenceAction = emergenceEvents.find(event => event.type === "action" && event.action.type === "save-emergence")
   assert(emergenceAction, "推演必须返回 save-emergence 动作")
+  // meta.runId 必须等于落库 run.id，按 runId 关联日志 / 追踪才不会断。
+  const emergenceMeta = emergenceEvents.find(event => event.type === "meta")
+  assert.equal(emergenceMeta?.runId, emergenceAction.action.payload.run.id, "meta.runId 应与落库 run.id 一致")
   const emergenceRun = emergenceAction.action.payload.run
   assert.equal(emergenceRun.candidates.length, 2, "缺 title/description 的候选必须被丢弃")
   assert.equal(emergenceRun.candidates[0].decision, null)
@@ -1101,24 +1395,61 @@ try {
   assert.equal(decided.outlook.mid, adopted.outlook.mid, "裁决不能丢掉中期后果")
   assert.equal(decided.salience, adopted.salience, "裁决不能丢掉显著性")
   assert.equal(decided.effects[0].memory.status, "unresolved", "裁决不能丢掉回写清单")
+  const placedCandidate = await api("PATCH", `/emergence/${emergenceRun.id}`, {
+    candidates: [{ ...adopted, place: "灯塔底层", storyTime: "第二日 子夜" }],
+  })
+  assert.equal(placedCandidate.data.candidates[0].place, "灯塔底层", "裁决回写不能丢掉地点")
+  assert.equal(placedCandidate.data.candidates[0].storyTime, "第二日 子夜", "裁决回写不能丢掉故事时间")
+  // 候选回写必须与生成侧同口径：最多 4 条，不能靠 PATCH 塞进任意多条拖死面板。
+  const overFull = await api("PATCH", `/emergence/${emergenceRun.id}`, {
+    candidates: Array.from({ length: 8 }, (_, i) => ({ ...adopted, id: `flood-${i}`, title: `Flood ${i}` })),
+  })
+  assert.equal(overFull.status, 200)
+  assert.equal(overFull.data.candidates.length, 4, "候选回写必须截到 4 条，与生成侧一致")
   const { data: canonEvent } = await api("POST", "/emergence/events", {
     novelId, runId: emergenceRun.id, source: "adopted", title: adopted.title,
     actors: ["The keeper"], description: adopted.description, causality: adopted.causality,
-    worldDelta: adopted.worldDelta, consequences: adopted.consequences,
+    worldDelta: adopted.worldDelta, place: "灯塔底层", storyTime: "第二日 子夜", consequences: adopted.consequences,
   })
   assert.equal(canonEvent.source, "adopted")
+  assert.equal(canonEvent.place, "灯塔底层", "正典事件必须记住发生地点")
+  assert.equal(canonEvent.storyTime, "第二日 子夜", "正典事件必须记住故事时间")
   assert.equal((await api("GET", `/emergence/events?novelId=${novelId}`)).data.items[0].id, canonEvent.id)
   const childEvent = await api("POST", "/emergence/events", {
     novelId, source: "manual", title: "The pier reacts", description: "The dark pier draws a crowd.",
-    parentEventId: canonEvent.id, chapterId: chapter.id,
+    parentEventId: canonEvent.id, chapterId: chapter.id, place: "旧码头", storyTime: "第二日 清晨",
   })
   assert.equal(childEvent.status, 201)
+  assert.equal(childEvent.data.place, "旧码头", "手动登记事件必须能填地点")
+  assert.equal(childEvent.data.storyTime, "第二日 清晨", "手动登记事件必须能填故事时间")
   assert.equal(childEvent.data.parentEventId, canonEvent.id, "事件必须能记住父事件")
   assert.equal(childEvent.data.chapterId, chapter.id, "事件必须能绑定章节")
   assert.equal((await api("POST", "/emergence/events", {
     novelId, source: "manual", title: "Orphan cause", description: "No such parent.", parentEventId: "evt-missing",
   })).status, 400, "父事件必须属于同一作品")
+  // 因果环防护：B→A 之后再把 A 指向 B 必须被拒（只防自指挡不住两步成环）。
+  // 用独立事件做，不动后面「从此节点重推」要用的 canonEvent。
+  const cycleA = (await api("POST", "/emergence/events", {
+    novelId, source: "manual", title: "Cycle A",
+  })).data
+  const cycleB = (await api("POST", "/emergence/events", {
+    novelId, source: "manual", title: "Cycle B", parentEventId: cycleA.id,
+  })).data
+  assert.equal((await api("PATCH", `/emergence/events/${cycleA.id}`, {
+    parentEventId: cycleB.id,
+  })).status, 400, "因果链不能成环")
+  // 删父事件要清理子事件的 parentEventId，不能留下指向幽灵的引用（sift 还会给它加分）。
+  assert.equal((await api("DELETE", `/emergence/events/${cycleA.id}`)).status, 200)
+  assert.equal((await api("GET", `/emergence/events/${cycleB.id}`)).data.parentEventId, null,
+    "删父事件后子事件的 parentEventId 必须置空")
+  assert.equal((await api("DELETE", `/emergence/events/${cycleB.id}`)).status, 200)
   assert.equal((await api("DELETE", `/emergence/events/${childEvent.data.id}`)).status, 200)
+  // 空串引用字段归一为 null：不能绕过归属校验再撞外键变成 500。
+  assert.equal((await api("POST", "/emergence/events", {
+    novelId, source: "manual", title: "Empty refs", chapterId: "", runId: "", parentEventId: "",
+  })).status, 201, "空串引用字段应按 null 处理")
+  assert.equal((await api("PATCH", `/emergence/${emergenceRun.id}`, { chapterId: "" })).status, 200,
+    "run 的 chapterId 空串也应归一为 null")
   assert.equal((await api("PATCH", `/emergence/${emergenceRun.id}`, {
     status: "closed",
     candidates: emergenceRun.candidates.map(item => item.id === adopted.id ? item : { ...item, decision: "rejected" }),
@@ -1194,6 +1525,10 @@ try {
       assert(user.includes("秘密（只有你知道）：Keeps a second ledger."), "角色底牌必须带自己的秘密")
       assert(user.includes("你的关系：Mistborn Keeper：监视"), "角色底牌必须带自己的关系视角")
       assert(!user.includes("She burned the ledger page."), "不能看到别的角色的秘密")
+      // 回归（publicFactsOnly）：关系债与「翻旧账」以前无视 includeCharacters，
+      // 会把别的角色的秘密债、重记忆一起写进【公开事实】，A 就能看到 B 的私事。
+      assert(!user.includes("She hides the forged seal."), "别的角色的秘密债不能进公开事实")
+      assert(!user.includes("Lost a ledger line three years ago."), "别的角色的重记忆不能进公开事实")
       return { deltas: [JSON.stringify({
         character: "Tax clerk", stance: "The keeper is hiding something.",
         intent: "secret intent alpha", action: "Rip the ledger page out.", cost: "Lose the tax record.",
@@ -1202,6 +1537,8 @@ try {
     }
     assert(user.includes("秘密（只有你知道）：She burned the ledger page."))
     assert(!user.includes("Keeps a second ledger."), "反向也不能看到对方的秘密")
+    // Keeper 自己的重记忆必须还在（否则过滤过头了）。
+    assert(user.includes("Lost a ledger line three years ago."), "自己的重记忆必须保留")
     return { deltas: [JSON.stringify({
       character: "Mistborn Keeper", stance: "The clerk came too early.",
       intent: "secret intent beta", action: "Block the ferry at dawn.", cost: "Lose the ferry fare.",
@@ -1284,6 +1621,125 @@ try {
     novelId, catalyst: "", mode: "balanced", agentIds: ["missing-character"],
   }))).status, 400, "不存在的上场角色必须被拒绝")
 
+  /* ---------- 原子采纳：起点落库 + 单事务裁决 + 因果链接回 ---------- */
+  // 带 fromEventId 跑一轮推演（起点是前面登记的 canonEvent）。
+  scriptedReplies.push(async () => ({ deltas: [JSON.stringify(emergencePayload)] }))
+  const rerunResult = await call("POST", "/xxzztai/api/ai/emergence", JSON.stringify({
+    novelId, catalyst: "branch from canon", mode: "autonomous", fromEventId: canonEvent.id,
+  }))
+  assert.equal(rerunResult.status, 200, rerunResult.body)
+  const rerunAction = rerunResult.body.split(/\r?\n/).filter(line => line.startsWith("data: "))
+    .map(line => JSON.parse(line.slice(6))).find(event => event.type === "action" && event.action.type === "save-emergence")
+  const rerunRun = rerunAction.action.payload.run
+  assert.equal(rerunRun.fromEventId, canonEvent.id, "推演必须把起点事件落库，供采纳时写 parentEventId")
+  const rerunCandidate = rerunRun.candidates[0]
+  // 原子采纳：一个请求完成 标 decision + 建事件 + 回写。
+  const adoptResult = await api("POST", `/emergence/${rerunRun.id}/adopt`, {
+    candidateId: rerunCandidate.id, expectedUpdatedAt: rerunRun.updatedAt,
+  })
+  assert.equal(adoptResult.status, 200, adoptResult.body)
+  const adoptedRun = (await api("GET", `/emergence?novelId=${novelId}`)).data.runs.find(r => r.id === rerunRun.id)
+  assert.equal(adoptedRun.candidates.find(c => c.id === rerunCandidate.id).decision, "adopted", "采纳必须标 decision")
+  assert.equal(adoptResult.data.event.parentEventId, canonEvent.id, "采纳产出的事件必须接回起点，因果链不断")
+  if (rerunCandidate.effects?.length) {
+    assert(adoptResult.data.applied.length > 0, "采纳必须完成回写，不能只建事件不改角色卡")
+  }
+  // 重复采纳必须被拒，不能生成第二条正典事件。
+  assert.equal((await api("POST", `/emergence/${rerunRun.id}/adopt`, {
+    candidateId: rerunCandidate.id, expectedUpdatedAt: adoptedRun.updatedAt,
+  })).status, 409, "重复采纳必须被拒")
+  const eventsAfterAdopt = (await api("GET", `/emergence/events?novelId=${novelId}`)).data.items
+  assert.equal(eventsAfterAdopt.filter(e => e.parentEventId === canonEvent.id && e.title === rerunCandidate.title).length, 1,
+    "一个候选只能产出一条正典事件")
+  // 陈旧 expectedUpdatedAt 必须撞 409（乐观锁包在事务内）。
+  assert.equal((await api("POST", `/emergence/${rerunRun.id}/adopt`, {
+    candidateId: rerunRun.candidates[1].id, expectedUpdatedAt: rerunRun.updatedAt,
+  })).status, 409, "并发/陈旧快照下不能再采纳第二个候选")
+
+  // 失败推演也必须记账：模型返回合法 JSON 但没有候选 → empty 提前 return。
+  // 以前这条 return 早于 addAiLog，已烧掉的 token 在账单里凭空消失。
+  const failLogBefore = await api("GET", "/stats")
+  scriptedReplies.push(async () => ({ deltas: [JSON.stringify({ candidates: [] })] }))
+  const emptyRunResult = await call("POST", "/xxzztai/api/ai/emergence", JSON.stringify({
+    novelId, catalyst: "produce nothing", mode: "autonomous",
+  }))
+  assert.equal(emptyRunResult.status, 200, emptyRunResult.body)
+  assert.match(emptyRunResult.body, /"code":"empty"/, "没有候选应返回 empty 错误")
+  assert.equal((await api("GET", "/stats")).data.aiCalls, failLogBefore.data.aiCalls + 1,
+    "失败的推演也要写进 ai_logs")
+  const failLogDb = new DatabaseSync(dbPath)
+  try {
+    const failRow = failLogDb.prepare(
+      "SELECT status, prompt_tokens FROM ai_logs WHERE feature = 'emergence' ORDER BY created_at DESC LIMIT 1",
+    ).get()
+    assert.equal(failRow.status, "error", "失败推演的日志状态应是 error")
+    assert(failRow.prompt_tokens > 0, `失败推演也要记下 prompt token（实际 ${failRow.prompt_tokens}）`)
+  } finally {
+    failLogDb.close()
+  }
+
+  // 回归（priorProposals 章号窗）：写第 1 章的推演不能带着「绑在第 2 章那轮」的提议上场。
+  // 直接在库里塞一条未来 run 的提议做标记，再跑一轮绑在第 1 章的推演，看标记是否漏进角色底牌。
+  const windowBook = (await api("POST", "/novels", { title: "章号窗推演书" })).data
+  await api("POST", "/axioms", { novelId: windowBook.id, title: "The tide always returns", kind: "axiom" })
+  const winCh1 = (await api("POST", "/chapters", { novelId: windowBook.id, title: "Ch1" })).data
+  const winCh2 = (await api("POST", "/chapters", { novelId: windowBook.id, title: "Ch2" })).data
+  await api("POST", "/characters", { novelId: windowBook.id, name: "Early Actor", aiVisible: true,
+    cognition: [{ id: "c1", topic: "early", content: "the early fact", certainty: "known" }] })
+  const windowDb = new DatabaseSync(dbPath)
+  try {
+    windowDb.prepare(
+      "INSERT INTO emergence_runs (id,novel_id,chapter_id,catalyst,candidates,proposals,mode,status,provider,model,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+    ).run("run-future", windowBook.id, winCh2.id, "", "[]",
+      // 必须是「同一个角色」的提议才会进它的底牌；这样才验得到章号窗过滤。
+      JSON.stringify([{ character: "Early Actor", intent: "MARKER_FUTURE_INTENT", action: "MARKER_FUTURE_ACTION", cost: "", blindSpot: "" }]),
+      "balanced", "open", "demo", "demo", "2099-01-01T00:00:00.000Z", "2099-01-01T00:00:00.000Z")
+  } finally {
+    windowDb.close()
+  }
+  let markerLeaked = false
+  let proposalWasCalled = false
+  scriptedReplies.push(async (messages) => {
+    const user = readUser(messages)
+    proposalWasCalled = true
+    if (user.includes("MARKER_FUTURE_ACTION")) markerLeaked = true
+    return { deltas: [JSON.stringify({ intent: "now", action: "act now" })] }
+  })
+  scriptedReplies.push(async () => ({ deltas: [JSON.stringify(emergencePayload)] }))
+  const windowResult = await call("POST", "/xxzztai/api/ai/emergence", JSON.stringify({
+    novelId: windowBook.id, chapterId: winCh1.id, catalyst: "early chapter", mode: "balanced",
+  }))
+  assert.equal(windowResult.status, 200, windowResult.body)
+  assert(proposalWasCalled, "章号窗用例必须真的发出过角色提议调用")
+  assert(!markerLeaked, "写第 1 章时不能带着第 2 章那轮的提议上场")
+  assert.equal((await api("DELETE", `/novels/${windowBook.id}`)).status, 200)
+
+  /* ---------- 作品状态按章节完成度自动推导 ---------- */
+  // 全书每章定稿后作品状态自动变为「已完结」，某章改回未定稿则退回「连载中」。
+  const statusBook = (await api("POST", "/novels", { title: "完结状态推演书" })).data
+  const statusCh1 = (await api("POST", "/chapters", { novelId: statusBook.id, title: "第一章", content: "<p>开场。</p>" })).data
+  const statusCh2 = (await api("POST", "/chapters", { novelId: statusBook.id, title: "第二章", content: "<p>收尾。</p>" })).data
+  // 新建书默认草稿；推导只在「全书每章定稿」时把它提升为已完结，不强制改其他状态。
+  assert.equal((await api("GET", `/novels/${statusBook.id}`)).data.status, "draft",
+    "新书未定稿时保持草稿")
+  await api("PATCH", `/chapters/${statusCh1.id}`, { status: "done" })
+  assert.equal((await api("GET", `/novels/${statusBook.id}`)).data.status, "draft",
+    "还有章未定稿时不能显示已完结")
+  await api("PATCH", `/chapters/${statusCh2.id}`, { status: "done" })
+  assert.equal((await api("GET", `/novels/${statusBook.id}`)).data.status, "completed",
+    "全书每章定稿后应自动变为已完结")
+  assert.equal((await api("PATCH", `/chapters/${statusCh2.id}`, { status: "draft" })).status, 200)
+  assert.equal((await api("GET", `/novels/${statusBook.id}`)).data.status, "serializing",
+    "章节改回未定稿后应从已完结退回连载中")
+  // 书架列表同样要反映推导后的状态。
+  assert.equal((await api("GET", "/novels")).data.items.find(n => n.id === statusBook.id).status, "serializing")
+  // 作者显式「归档」是终态，不随完成度变化。
+  await api("PATCH", `/chapters/${statusCh2.id}`, { status: "done" })
+  await api("PATCH", `/novels/${statusBook.id}`, { status: "archived" })
+  assert.equal((await api("GET", `/novels/${statusBook.id}`)).data.status, "archived",
+    "归档是作者显式终态，不被完成度覆盖")
+  assert.equal((await api("DELETE", `/novels/${statusBook.id}`)).status, 200)
+
   /* ---------- 事件回写：状态 / 目标 / 认知 / 记忆 / 关系债写进角色卡 ---------- */
   const { data: effectEvent } = await api("POST", "/emergence/events", {
     novelId,
@@ -1330,6 +1786,17 @@ try {
   assert.deepEqual(reapply.data.applied, [], "已回写的事件必须幂等，不重复改角色卡")
   assert.equal(reapply.data.digested, 0, "幂等回写不能再降权记忆")
   assert(reapply.data.event.effectsAppliedAt, "回写时间应落库")
+  // 改过回写清单必须重置戳，否则「回写到角色」按钮永久消失、修正永远落不上。
+  const editedEffects = effectEvent.effects.map(e => ({ ...e, state: "Corrected state after review" }))
+  const patchedEffects = await api("PATCH", `/emergence/events/${effectEvent.id}`, {
+    effects: editedEffects, expectedUpdatedAt: reapply.data.event.updatedAt,
+  })
+  assert.equal(patchedEffects.status, 200, patchedEffects.body)
+  assert.equal(patchedEffects.data.effectsAppliedAt, null, "改回写清单必须重置已回写戳")
+  const reapplyEdited = await api("POST", `/emergence/events/${effectEvent.id}/apply`)
+  assert(reapplyEdited.data.applied.length > 0, "重置后必须能真正重新回写")
+  assert.equal((await api("GET", `/characters/${cogChar.id}`)).data.currentState, "Corrected state after review",
+    "修正后的回写清单必须落到角色卡")
   const decayEvent = await api("POST", "/emergence/events", {
     novelId, source: "manual", title: "A quieter hour", description: "Nothing changes for the keeper.",
     effects: [{ character: "Mistborn Keeper", state: "Still hiding" }],
@@ -1338,6 +1805,23 @@ try {
   const decayedKeeper = (await api("GET", `/characters/${cogChar.id}`)).data
   assert.equal(decayedKeeper.emotionWeight, 1, "每发生一个正典事件，临时情绪降 1 格")
   assert.equal((await api("DELETE", `/emergence/events/${decayEvent.data.id}`)).status, 200)
+
+  // 回归：同一角色出现两条 effects 时，后一条不能把前一条刚写的认知/记忆/债覆盖掉。
+  // 以前每条都基于循环开始时的角色快照算 patch，第二条会用旧数组覆盖第一条。
+  const multiEvent = await api("POST", "/emergence/events", {
+    novelId, source: "manual", title: "Two write-backs at once",
+    description: "One event changes the keeper twice over.",
+    effects: [
+      { character: "Mistborn Keeper", cognition: { topic: "First topic", content: "Learned first.", certainty: "known" } },
+      { character: "Mistborn Keeper", cognition: { topic: "Second topic", content: "Learned second.", certainty: "suspected" } },
+    ],
+  })
+  assert.equal(multiEvent.status, 201, multiEvent.body)
+  assert.equal((await api("POST", `/emergence/events/${multiEvent.data.id}/apply`)).status, 200)
+  const multiKeeper = (await api("GET", `/characters/${cogChar.id}`)).data
+  assert(multiKeeper.cognition.some(item => item.topic === "First topic"), "第一条 effect 的认知不能被第二条覆盖")
+  assert(multiKeeper.cognition.some(item => item.topic === "Second topic"), "第二条 effect 的认知也要落上")
+  assert.equal((await api("DELETE", `/emergence/events/${multiEvent.data.id}`)).status, 200)
   assert.equal((await api("POST", "/emergence/events", {
     novelId, source: "manual", title: "Bad effects", description: "Invalid write-back.", effects: [{ character: "Mistborn Keeper" }],
   })).status, 400, "回写清单至少要有一项状态/目标/认知/记忆/关系债")
@@ -1477,6 +1961,14 @@ try {
     reply,
   ], { chapterId: longChapter.id, previousRunId: outlineDraft.id })
   assert.deepEqual(invalidFollowUp.changes, [])
+  assert.equal((await api("GET", `/ai/agent/${outlineDraft.id}?novelId=${novelId}`)).data.changes[0].state, "pending")
+  // 两个并发裁决不能 last-write-wins：带上旧的 updatedAt 必须 409，且不能误改改动状态。
+  const staleAgentLock = await api("PATCH", `/ai/agent/${outlineDraft.id}`, {
+    novelId, op: "reject", changeId: outlineDraft.changes[0].id,
+    expectedUpdatedAt: "2020-01-01T00:00:00.000Z",
+  })
+  assert.equal(staleAgentLock.status, 409)
+  assert.match(staleAgentLock.data.error, /新修改/)
   assert.equal((await api("GET", `/ai/agent/${outlineDraft.id}?novelId=${novelId}`)).data.changes[0].state, "pending")
   const retiredWhileGenerating = await agentRun("Continue revising the goal", [
     tool("read", { kind: "blueprint", id: outlineDraft.changes[0].id }),
@@ -1982,7 +2474,7 @@ try {
   // ---- 回归：字数不足时回执给出的「同一候选 ID」重试路径必须可用 ----
   const retryChapter = (await api("POST", "/chapters", { novelId, title: "Retry", content: "<p>开场。</p>" })).data
   const retryRun = await agentRun("写长一点", [
-    tool("edit_prose", { id: retryChapter.id, mode: "append", instruction: "Continue", minimumWords: 6 }),
+    tool("edit_prose", { id: retryChapter.id, mode: "append", instruction: "Continue", minimumWords: 20 }),
     "Short draft.",
     "Still short.",
     (messages) => {
@@ -2016,18 +2508,50 @@ try {
   const afterDelete = (await api("GET", "/stats")).data.aiCalls
   assert.equal(afterDelete, callsBefore, "删作品要连带清掉它的 ai_logs")
 
+  // ---- 回归：失败的任务也要把已经烧掉的用量记进 ai_logs ----
+  // 以前 task/chat 的错误分支不传 promptTokens，失败调用会记成 0 token，
+  // 费用面板于是把「失败的调用」算成免费。
+  const acctBook = (await api("POST", "/novels", { title: "失败记账书" })).data
+  const acctChapter = (await api("POST", "/chapters", { novelId: acctBook.id, title: "记账章", content: "<p>灯下有人。</p>" })).data
+  const failStatsBefore = (await api("GET", "/stats")).data.aiCalls
+  scriptedReplies.push(async () => { throw new Error("provider exploded") })
+  const failedTask = await call("POST", "/xxzztai/api/ai/task", JSON.stringify({
+    novelId: acctBook.id, chapterId: acctChapter.id, feature: "continue", message: "继续", locale: "zh",
+  }))
+  assert.equal(failedTask.status, 200, "流式任务失败也应是 200 + error 事件")
+  assert.match(failedTask.body, /"type":"error"/)
+  assert.equal((await api("GET", "/stats")).data.aiCalls, failStatsBefore + 1, "失败的调用也要进 ai_logs")
+  const failLog = new DatabaseSync(dbPath)
+  try {
+    const row = failLog.prepare(
+      "SELECT status, prompt_tokens, completion_tokens FROM ai_logs WHERE novel_id = ? ORDER BY created_at DESC LIMIT 1",
+    ).get(acctBook.id)
+    assert.equal(row.status, "error")
+    assert.ok(row.prompt_tokens > 0, `失败调用要记下 prompt token（实际 ${row.prompt_tokens}）`)
+  } finally {
+    failLog.close()
+  }
+  assert.equal((await api("DELETE", `/novels/${acctBook.id}`)).status, 200)
+
   // ---- 回归：搜索按作品过滤，章节摘要要落在命中处 ----
   const searchBook = (await api("POST", "/novels", { title: "搜索回归书" })).data
   const rivalBook = (await api("POST", "/novels", { title: "搜索干扰书" })).data
   const mark = "琥珀色的旧船票"
   const body = `<p>${"雾在江面上堆成一层灰".repeat(20)}${mark}${"码头边没有人".repeat(10)}</p>`
-  await api("POST", "/chapters", { novelId: searchBook.id, title: "搜索章", content: body })
+  const searchChapter = (await api("POST", "/chapters", { novelId: searchBook.id, title: "搜索章", content: body })).data
   await api("POST", "/chapters", { novelId: rivalBook.id, title: "干扰章", content: body })
   const scopedHits = (await api("GET", `/search?q=${encodeURIComponent(mark)}&novelId=${searchBook.id}`)).data.items
   assert.equal(scopedHits.length, 1, "带 novelId 的搜索只该命中本作品")
   assert.equal(scopedHits[0].novelId, searchBook.id)
   assert(scopedHits[0].snippet.includes(mark), "章节摘要要带命中词，而不是永远截开头")
   assert.equal((await api("GET", `/search?q=${encodeURIComponent(mark)}`)).data.items.length, 2, "不带 novelId 时按全库检索")
+  // 少于 3 个字走 LIKE 回退（trigram 索引的下限），不能因为走索引而搜不到
+  assert.equal((await api("GET", `/search?q=${encodeURIComponent("船票")}&novelId=${searchBook.id}`)).data.items.length, 1, "两字查询要能命中")
+  // 改正文后 FTS 索引要跟着更新（触发器同步），旧词失效、新词命中
+  const rewritten = "渡口的旧票根"
+  await api("PATCH", `/chapters/${searchChapter.id}`, { content: `<p>雾散了，${rewritten}还在口袋里</p>` })
+  assert.equal((await api("GET", `/search?q=${encodeURIComponent(mark)}&novelId=${searchBook.id}`)).data.items.length, 0, "正文改掉后旧词不该再命中")
+  assert.equal((await api("GET", `/search?q=${encodeURIComponent(rewritten)}&novelId=${searchBook.id}`)).data.items.length, 1, "新写入的正文要立刻能搜到")
   assert.equal((await api("DELETE", `/novels/${searchBook.id}`)).status, 200)
   assert.equal((await api("DELETE", `/novels/${rivalBook.id}`)).status, 200)
 
@@ -2123,6 +2647,78 @@ try {
   assert.equal(again.status, 200)
   assert.equal(again.data.archiveJob, undefined, "重复保存不该再排抽取")
 
+  // 已定稿章节改正文（续写、润色、应用 AI 修订）要自动重抽：
+  // 只标「已过期」不重排的话，事实底稿会一直停在旧版本。
+  scriptedReplies.push(async () => ({ deltas: [JSON.stringify({ ...archivePayload, chapterSummary: "沈砚挑亮灯芯，合上舱门。" })] }))
+  const archiveRefresh = await api("PATCH", `/chapters/${queueChapter.id}`, { content: "<p>沈砚把灯芯挑亮，合上舱门；铜铃仍在响。</p>" })
+  assert.equal(archiveRefresh.status, 200)
+  // 自动重抽是「停手 5 秒后」才入队：第一次抽取已经 done，不能只等 done 状态，
+  // 要等同一章出现第二次抽取（attempts 递增）并再次落库。
+  let refreshedJob;
+  for (let i = 0; i < 120; i += 1) {
+    const queued = (await api("GET", `/novel/${queueBook.id}/archive-jobs`)).data
+    const job = queued.items.find(item => item.chapterId === queueChapter.id)
+    if (job && job.status === "done" && job.attempts === 2) {
+      refreshedJob = job
+      break
+    }
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  assert.ok(refreshedJob, "已定稿章节改正文后应自动再抽一次档案")
+  const refreshedArchive = (await api("GET", `/archives?novelId=${queueBook.id}`)).data.items
+  assert.match(refreshedArchive[0].chapterSummary, /舱门/, "档案要更新成改稿后的版本")
+
+  // 回归（v0.14.7）：草稿章 + 还没建档，AI 写入正文并应用后也要自动「首次建档」。
+  // v0.14.4 只给「已定稿 / 已有档案」重抽，草稿章一律跳过——作者应用完还得去档案页手点一次。
+  const draftChapter = (await api("POST", "/chapters", {
+    novelId: queueBook.id,
+    title: "第四章·草稿",
+    content: "<p>沈砚把缆绳系在桩上。</p>",
+  })).data
+  const draftWritten = await agentRun("接着写这一章", [
+    tool("edit_prose", { id: draftChapter.id, mode: "append", instruction: "Continue" }),
+    "雾里有人应了一声，却没有露面。",
+    reply,
+  ], { chapterId: draftChapter.id }, undefined, queueBook.id)
+  assert.equal(draftWritten.changes.length, 1)
+  assert.equal(draftWritten.changes[0].kind, "chapter")
+  const beforeApply = (await api("GET", `/novel/${queueBook.id}/archive-jobs`)).data.items
+  assert.equal(beforeApply.some(item => item.chapterId === draftChapter.id), false, "应用前不该有档案任务")
+  const draftApplied = await api("POST", `/ai/agent/${draftWritten.id}/apply`, {
+    novelId: queueBook.id, selections: draftWritten.changes.map(({ id }) => ({ id })),
+  })
+  assert.equal(draftApplied.status, 200, draftApplied.body)
+  assert.equal((await api("GET", `/chapters/${draftChapter.id}`)).data.status, "draft", "这一章仍是草稿，档案要靠应用动作触发")
+  scriptedReplies.push(async () => ({ deltas: [JSON.stringify({ ...archivePayload, chapterSummary: "沈砚系缆，雾里有人应声未露面。" })] }))
+  let draftJob
+  for (let i = 0; i < 150; i += 1) {
+    const queued = (await api("GET", `/novel/${queueBook.id}/archive-jobs`)).data
+    draftJob = queued.items.find(item => item.chapterId === draftChapter.id && item.status === "done")
+    if (draftJob) break
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  assert.ok(draftJob, "草稿章被 AI 写入并应用后，应自动首次建档（停手 5 秒后入队）")
+  const draftArchive = (await api("GET", `/archives?novelId=${queueBook.id}`)).data.items.find(item => item.chapterId === draftChapter.id)
+  assert.match(draftArchive.chapterSummary, /应声/, "首次建档要来自应用后的正文")
+
+  // 对照：只被目录操作碰到、正文没变的草稿章，不该因为应用而额外烧一次抽取。
+  const untouchedDraft = (await api("POST", "/chapters", {
+    novelId: queueBook.id, title: "第五章·只改名", content: "<p>只改标题，不改正文。</p>",
+  })).data
+  const titleOnly = await agentRun("Rename the chapter", [
+    () => readSaved(untouchedDraft.id),
+    tool("rename_chapter", { id: untouchedDraft.id, title: "第五章·改名后" }),
+    reply,
+  ], {}, undefined, queueBook.id)
+  assert.equal(titleOnly.changes[0].chapterDirectory?.kind, "rename")
+  const renameApplied = await api("POST", `/ai/agent/${titleOnly.id}/apply`, {
+    novelId: queueBook.id, selections: titleOnly.changes.map(({ id }) => ({ id })),
+  })
+  assert.equal(renameApplied.status, 200, renameApplied.body)
+  await new Promise(resolve => setTimeout(resolve, 5500))
+  const afterRename = (await api("GET", `/novel/${queueBook.id}/archive-jobs`)).data.items
+  assert.equal(afterRename.some(item => item.chapterId === untouchedDraft.id), false, "只改标题的草稿章不该自动建档")
+
   // 失败路径：模型连续两次不给 JSON → job failed 带原因，重试后成功
   const failChapter = (await api("POST", "/chapters", {
     novelId: queueBook.id,
@@ -2144,7 +2740,735 @@ try {
   assert.equal(retryDone.status, 400, "已成功的抽取不该再重试")
   assert.equal((await api("DELETE", `/novels/${queueBook.id}`)).status, 200)
 
-  console.log(`[dsh-xxzztai] smoke ok (${payload.items.length} novels, volumes, archives, settings restart, model sync, session retry, local edits, blueprint pagination, candidate revisions, stale review, source evidence, partial apply and undo, emergence proposal levels, event anchors and write-back, archive ordering and stale direction, archive jobs)`)
+  // ---- 回归：检索到步数上限也要能收场，并把「继续」入口留给作者 ----
+  // 真实任务出现过 38 次检索、0 个候选，最后只回一句「已达步数上限」，
+  // 作者既拿不到正文，也没有继续按钮。
+  const limitBook = (await api("POST", "/novels", { title: "步数上限书" })).data
+  const limitChapter = (await api("POST", "/chapters", { novelId: limitBook.id, title: "第三章", content: "<p>雨夜。</p>" })).data
+  const limitRun = await agentRun(
+    "创作第三章，先不要写正文，只查资料",
+    Array.from({ length: 30 }, () => tool("search", { kind: "chapter", query: "第三章" })),
+    { chapterId: limitChapter.id },
+    undefined,
+    limitBook.id,
+  )
+  assert.equal(limitRun.limitReached, true, "步数用完要留下标记，前端才能给继续入口")
+  assert.equal(limitRun.changes.length, 0)
+  assert.ok(limitRun.steps.some((step) => /同一条检索/.test(step.detail)), "同一条检索不该被反复执行")
+  assert.match(limitRun.summary, /继续/, "收场文案要告诉作者可以接着写，而不是只报步数")
+  let carriedReferences = false
+  const resumedLimit = await agentRun("继续刚才的任务", [async (messages) => {
+    carriedReferences = JSON.stringify(messages).includes("previousReferences")
+    return "接着写。"
+  }], { previousRunId: limitRun.id }, undefined, limitBook.id)
+  assert.equal(carriedReferences, true, "继续写时要把上一轮读过的资料清单带进上下文")
+  assert.equal(resumedLimit.chapterId, limitChapter.id, "继续写要沿用上一轮的章节，不必重新找")
+  assert.equal((await api("DELETE", `/novels/${limitBook.id}`)).status, 200)
+
+  // ---- 回归：宿主重启后，停在 running 的 agent 任务要能重试与应用 ----
+  // 进程被杀时 run 会留在 running；不复位的话重试与应用都会被 409 永久挡住。
+  const stuckBook = (await api("POST", "/novels", { title: "中断任务书" })).data
+  const stuckChapter = (await api("POST", "/chapters", { novelId: stuckBook.id, title: "第一章", content: "<p>灯下有人。</p>" })).data
+  const stuckRun = await agentRun("改一下这一章", [
+    tool("read", { kind: "chapter", id: stuckChapter.id }),
+    tool("edit_prose", { id: stuckChapter.id, mode: "append", instruction: "Continue" }),
+    "又添了一句。",
+  ], { chapterId: stuckChapter.id }, undefined, stuckBook.id)
+  assert.equal(stuckRun.changes[0].state, "pending")
+  const markRunning = () => {
+    const db = new DatabaseSync(dbPath)
+    try {
+      db.prepare("UPDATE agent_runs SET data = json_set(data, '$.status', 'running') WHERE id = ?").run(stuckRun.id)
+    } finally {
+      db.close()
+    }
+  }
+  markRunning()
+  const stuckApply = await api("POST", `/ai/agent/${stuckRun.id}/apply`, { novelId: stuckBook.id, selections: [{ id: stuckRun.changes[0].id }] })
+  assert.equal(stuckApply.status, 409, "running 状态不允许应用候选")
+  const restartedForRuns = await import(`${pathToFileURL(path.join(root, "dist", "host.js")).href}?restart-after-stuck-run`)
+  restartedForRuns.apply(ctx)
+  handler = restartedForRuns.createHttpHandler(ctx)
+  const revived = (await api("GET", `/ai/agent/${stuckRun.id}?novelId=${stuckBook.id}`)).data
+  assert.equal(revived.status, "aborted", "重启后不能继续声称任务在跑")
+  assert.equal(revived.errorCode, "AGENT_INTERRUPTED")
+  assert.ok(revived.changes.some(change => change.state === "pending"), "中断不该丢掉已生成的候选")
+  const revivedApply = await api("POST", `/ai/agent/${stuckRun.id}/apply`, {
+    novelId: stuckBook.id, selections: [{ id: stuckRun.changes[0].id }],
+  })
+  assert.equal(revivedApply.status, 200, `中断后的候选应该还能应用：${revivedApply.body}`)
+  assert.match((await api("GET", `/chapters/${stuckChapter.id}`)).data.content, /又添了一句/, "中断后的候选应该还能写进正文")
+  assert.equal((await api("DELETE", `/novels/${stuckBook.id}`)).status, 200)
+
+  // ---- EPUB 导出：目录 / 卷页 / 正文 / 插图 / mimetype 位置都要对 ----
+  const epubBook = (await api("POST", "/novels", {
+    title: "灯下渡口 & 旧账",
+    author: "沈砚",
+    genre: "悬疑",
+    synopsis: "一本用来验收电子书导出的样书。",
+  })).data
+  const epubVolume = (await api("POST", "/volumes", { novelId: epubBook.id, title: "第一卷 灯下" })).data
+  const epubChapter = (await api("POST", "/chapters", {
+    novelId: epubBook.id,
+    volumeId: epubVolume.id,
+    title: "第一章 渡口",
+    content: "<p>渡口的灯灭了一盏，船夫把头埋进衣领。</p><p><strong>铜铃</strong>在风里响 &nbsp;很轻。</p>",
+  })).data
+  const looseChapter = (await api("POST", "/chapters", {
+    novelId: epubBook.id,
+    title: "番外 灯芯",
+    content: "<p>番外也应当进目录。</p>",
+  })).data
+
+  // 插图：没有生成接口可走，直接把文件和行落进去，模拟“书里已经有图”
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  )
+  await mkdir(path.join(dir, "illustrations"), { recursive: true })
+  await writeFile(path.join(dir, "illustrations", "epub-1.png"), png)
+  const nowIso = new Date().toISOString()
+  const illustrationDb = new DatabaseSync(dbPath)
+  try {
+    illustrationDb
+      .prepare(
+        "INSERT INTO illustrations (id, novel_id, chapter_id, kind, prompt, negative_prompt, model, base_url, width, height, file_name, status, error, source_text, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      )
+      .run("illu-epub-1", epubBook.id, epubChapter.id, "scene", "灯下渡口", "", "", "", 1024, 1024, "epub-1.png", "ready", "", "", nowIso, nowIso)
+  } finally {
+    illustrationDb.close()
+  }
+  const withImage = await api("PATCH", `/chapters/${epubChapter.id}`, {
+    content:
+      "<p>渡口的灯灭了一盏，船夫把头埋进衣领。</p><p><strong>铜铃</strong>在风里响 &nbsp;很轻。</p><p><img src=\"/api/illustrations/illu-epub-1/image\" alt=\"渡口\"></p>",
+  })
+  assert.equal(withImage.status, 200)
+
+  const epub = await call("GET", `/xxzztai/api/export/${epubBook.id}?format=epub&scope=book`)
+  assert.equal(epub.status, 200, `整书 EPUB 应导出成功：${epub.body}`)
+  assert.match(epub.headers["content-type"], /application\/epub\+zip/, "EPUB 的 Content-Type 要写对")
+  assert.match(decodeURIComponent(epub.headers["content-disposition"]), /\.epub"/, "附件要落成 .epub")
+
+  const epubFiles = readStoredZip(epub.buffer)
+  const names = epubFiles.map((entry) => entry.name)
+  assert.equal(epubFiles[0].name, "mimetype", "mimetype 必须是 EPUB 包里第一个条目")
+  assert.equal(epubFiles[0].method, 0, "mimetype 必须不压缩")
+  assert.equal(epubFiles[0].data.toString(), "application/epub+zip", "mimetype 内容不能带换行")
+  for (const required of ["META-INF/container.xml", "OEBPS/content.opf", "OEBPS/nav.xhtml", "OEBPS/toc.ncx", "OEBPS/style.css"]) {
+    assert.ok(names.includes(required), `EPUB 缺少 ${required}`)
+  }
+  const text = (name) => epubFiles.find((entry) => entry.name === name)?.data.toString("utf8") ?? ""
+  assert.match(text("META-INF/container.xml"), /full-path="OEBPS\/content\.opf"/, "container.xml 要指向 OPF")
+
+  const opf = text("OEBPS/content.opf")
+  assert.match(opf, /<dc:title>灯下渡口 &amp; 旧账<\/dc:title>/, "书名要转义后写进元数据")
+  assert.match(opf, /<dc:language>zh<\/dc:language>/, "中文书要标 zh")
+  assert.match(opf, /<dc:creator>沈砚<\/dc:creator>/, "作者要进元数据")
+  assert.match(opf, /media-type="image\/png"/, "插图要进 manifest")
+  assert.match(opf, /properties="nav"/, "EPUB 3 的 nav 文档要标 properties")
+  assert.match(opf, /dcterms:modified">\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z</, "dcterms:modified 不能带毫秒")
+
+  const nav = text("OEBPS/nav.xhtml")
+  assert.match(nav, /<a href="text\/volume-001\.xhtml">第一卷 灯下<\/a>/, "目录要带卷")
+  assert.match(nav, /第一章 渡口/, "目录要带卷里的章")
+  assert.match(nav, /番外 灯芯/, "未分卷的章也要进目录")
+
+  const chapterDoc = text("OEBPS/text/chapter-001.xhtml")
+  assert.match(chapterDoc, /<strong>铜铃<\/strong>/, "行内样式要保留")
+  assert.match(chapterDoc, /<img src="\.\.\/images\/img-001\.png" alt="渡口"\/>/, "插图要改成包内相对路径并自闭合")
+  assert.ok(chapterDoc.includes("\u00a0"), "&nbsp; 要落成字符，XHTML 不认这个实体")
+  assert.ok(!hasRawAmpersand(chapterDoc), "正文里不能留裸 &，否则阅读器解析失败")
+  const imageEntry = epubFiles.find((entry) => entry.name === "OEBPS/images/img-001.png")
+  assert.ok(imageEntry, "插图文件要真的打进包里")
+  assert.ok(Buffer.compare(Buffer.from(imageEntry.data), png) === 0, "打进去的插图要和原文件一致")
+
+  // 范围：分卷只有本卷、单章只有本章，都不该把整本书塞进来
+  const volumeEpub = await call("GET", `/xxzztai/api/export/${epubBook.id}?format=epub&scope=volume&id=${epubVolume.id}`)
+  assert.equal(volumeEpub.status, 200, `分卷 EPUB 应导出成功：${volumeEpub.body}`)
+  const volumeNames = readStoredZip(volumeEpub.buffer).map((entry) => entry.name)
+  assert.ok(volumeNames.includes("OEBPS/text/chapter-001.xhtml"), "分卷里要有本卷章节")
+  assert.ok(!volumeNames.includes("OEBPS/text/chapter-002.xhtml"), "分卷不该带上别的卷或未分卷章节")
+
+  const chapterEpub = await call("GET", `/xxzztai/api/export/${epubBook.id}?format=epub&scope=chapter&id=${looseChapter.id}`)
+  assert.equal(chapterEpub.status, 200, `单章 EPUB 应导出成功：${chapterEpub.body}`)
+  const chapterNames = readStoredZip(chapterEpub.buffer).map((entry) => entry.name)
+  assert.equal(chapterNames.filter((name) => /^OEBPS\/text\/chapter-/.test(name)).length, 1, "单章只该有一篇正文")
+
+  // 畸形 HTML 不能带崩导出，更不能把脚本 / 事件属性 / javascript: 链接带进 EPUB。
+  const hostileChapter = await api("POST", "/chapters", {
+    novelId: epubBook.id,
+    volumeId: epubVolume.id,
+    title: "第二章 畸形",
+    content:
+      "<p>畸形正文 &nbsp; <em>未闭合 <script>alert('x')</script></p>" +
+      '<p onclick="alert(2)">带事件</p>' +
+      '<img src="/api/illustrations/illu-epub-1/image" onerror="alert(3)">' +
+      '<a href="javascript:alert(4)">坏链接</a>' +
+      '<iframe src="https://example.invalid"></iframe>' +
+      '<span style="background:url(javascript:alert(5))">样式</span>' +
+      "<p>裸 & 与小于号</p>",
+  })
+  assert.equal(hostileChapter.status, 201)
+  const hostileEpub = await call("GET", `/xxzztai/api/export/${epubBook.id}?format=epub&scope=book`)
+  assert.equal(hostileEpub.status, 200, `畸形正文不该让导出失败：${hostileEpub.body}`)
+  const hostileDoc = readStoredZip(hostileEpub.buffer)
+    .filter((entry) => /^OEBPS\/text\/chapter-/.test(entry.name))
+    .map((entry) => entry.data.toString("utf8"))
+    .find((doc) => doc.includes("畸形正文")) ?? ""
+  assert.ok(hostileDoc, "畸形章节要进正文")
+  for (const bad of ["<script", "javascript:", "onerror", "onclick", "<iframe", "alert("]) {
+    assert.ok(!hostileDoc.includes(bad), `EPUB 正文里不能出现 ${bad}`)
+  }
+  assert.ok(!hasRawAmpersand(hostileDoc), "畸形正文里的裸 & 也要转义")
+
+  // 错误路径必须说人话，而不是给个 500
+  const emptyBook = (await api("POST", "/novels", { title: "空书不必导出" })).data
+  const emptyEpub = await api("GET", `/export/${emptyBook.id}?format=epub`)
+  assert.equal(emptyEpub.status, 404, "没有正文时不该产出一个空书")
+  assert.match(emptyEpub.data.error, /还没有正文/, "空书的错误要说清楚原因")
+  assert.equal((await api("DELETE", `/novels/${emptyBook.id}`)).status, 200)
+  const badPack = await api("GET", `/export/${epubBook.id}?format=epub&pack=zip`)
+  assert.equal(badPack.status, 400, "EPUB 已经自带插图，不用再打 zip")
+  const badFormat = await api("GET", `/export/${epubBook.id}?format=pdf`)
+  assert.equal(badFormat.status, 400)
+  assert.match(badFormat.data.error, /md、txt 或 epub/, "格式白名单要连带 epub")
+  assert.equal((await api("DELETE", `/novels/${epubBook.id}`)).status, 200)
+
+  // ---- 写作统计：正文改动记流水、日/周汇总、连续天数、每卷预估 ----
+  const wordBook = (await api("POST", "/novels", { title: "字数账本", genre: "纪实", wordGoal: 20000 })).data
+  const wordVolume = (await api("POST", "/volumes", { novelId: wordBook.id, title: "第一卷 流水" })).data
+  await api("POST", "/chapters", { novelId: wordBook.id, volumeId: wordVolume.id, title: "第一章 还没动笔" })
+  const writtenChapter = (await api("POST", "/chapters", { novelId: wordBook.id, volumeId: wordVolume.id, title: "第二章 已经写了" })).data
+
+  const beforeWriting = (await api("GET", "/stats/writing")).data
+  assert.equal(beforeWriting.daily.length, 90, "逐日序列要补齐 90 天")
+  assert.equal(beforeWriting.weekly.length, 8, "按周汇总要 8 周")
+  assert.ok(Array.isArray(beforeWriting.daily) && beforeWriting.daily.every((day) => /^\d{4}-\d{2}-\d{2}$/.test(day.date)), "逐日序列要带本地日期")
+
+  // 写 3000 个汉字：正文变化必须记进当天的流水（这一条就是 0.8.0 之前从没接上的那根线）
+  const prose = `<p>${"灯".repeat(3000)}</p>`
+  assert.equal((await api("PATCH", `/chapters/${writtenChapter.id}`, { content: prose })).status, 200)
+  const afterWriting = (await api("GET", "/stats/writing")).data
+  assert.equal(afterWriting.today - beforeWriting.today, 3000, "今天写的字要按服务端算的正文字数记进流水")
+  assert.equal((await api("GET", "/stats")).data.todayWords, afterWriting.today, "旧接口的今日字数要和新统计同源")
+  assert.ok(afterWriting.currentStreak >= 1, "今天写过，连续天数至少是 1")
+
+  // 只改标题不该算字
+  const todayBeforeRename = afterWriting.today
+  assert.equal((await api("PATCH", `/chapters/${writtenChapter.id}`, { title: "第二章 改个名" })).status, 200)
+  assert.equal((await api("GET", "/stats/writing")).data.today, todayBeforeRename, "只改标题不该计入字数")
+
+  // 连续天数 / 最佳一天：直接往流水里补历史（20 天前连写 5 天，40 天前爆更一天）
+  const dayOffset = (offset) => {
+    const date = new Date()
+    date.setDate(date.getDate() + offset)
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`
+  }
+  const historyDb = new DatabaseSync(dbPath)
+  try {
+    const upsert = historyDb.prepare(
+      "INSERT INTO word_snapshots (date, words, ai_tokens) VALUES (?, ?, 0) ON CONFLICT(date) DO UPDATE SET words = words + excluded.words",
+    )
+    for (let index = 20; index >= 16; index -= 1) upsert.run(dayOffset(-index), 1000)
+    upsert.run(dayOffset(-40), 99999)
+  } finally {
+    historyDb.close()
+  }
+  const withHistory = (await api("GET", "/stats/writing")).data
+  assert.ok(withHistory.longestStreak >= 5, "连写 5 天要算成长度至少 5 的连续记录")
+  assert.equal(withHistory.bestDay?.words, 99999, "最佳一天取流水里的最大值")
+  assert.ok(withHistory.weekly.some((week) => week.words >= 5000), "五天的 1000 字要落进某一周的合计")
+  assert.equal(withHistory.last7, afterWriting.last7, "20 天前的记录不该影响近 7 天")
+  assert.ok(withHistory.pace30 > 0, "日均要按近 30 天算出来")
+
+  // 每卷预估：有速度就要有日期，没动笔的章按均章长/章纲目标算待写
+  const forecast = (await api("GET", `/stats/writing?novelId=${wordBook.id}`)).data
+  assert.ok(forecast.novel, "传 novelId 时要带上作品预估")
+  assert.equal(forecast.novel.words, 3000)
+  assert.equal(forecast.novel.volumes.length, 1)
+  assert.ok(forecast.novel.remainingWords > 0, "目标没写完就要有待写字数")
+  assert.ok(forecast.novel.openChapters >= 1, "空章节要算作未动笔")
+  assert.ok(forecast.novel.etaDays > 0 && forecast.novel.etaDate, "有近期速度时应当给出预计完成日期")
+  assert.match(forecast.novel.etaDate, /^\d{4}-\d{2}-\d{2}$/)
+  assert.ok(forecast.novel.volumes[0].remainingWords > 0, "本卷未动笔的章节也要算待写")
+  assert.equal(forecast.novel.volumes[0].writtenChapters, 1)
+
+  const noForecastBook = (await api("GET", "/stats/writing?novelId=missing-book")).status
+  assert.equal(noForecastBook, 404, "不存在的作品要 404 而不是空预估")
+  assert.equal((await api("DELETE", `/novels/${wordBook.id}`)).status, 200)
+
+  // ---- 历史视图：日 / 周 / 月 + 按作品切分 + CSV 导出 ----
+  const historyA = (await api("POST", "/novels", { title: "历史账本甲" })).data
+  const historyB = (await api("POST", "/novels", { title: "历史账本乙" })).data
+  const chapterA = (await api("POST", "/chapters", { novelId: historyA.id, title: "第一章" })).data
+  const chapterB = (await api("POST", "/chapters", { novelId: historyB.id, title: "第一章" })).data
+  const beforeA = (await api("GET", `/stats/writing/history?range=day&novelId=${historyA.id}`)).data
+  assert.equal(beforeA.total, 0, "新作品的历史合计应当从 0 开始")
+  assert.equal((await api("PATCH", `/chapters/${chapterA.id}`, { content: `<p>${"山".repeat(500)}</p>` })).status, 200)
+  assert.equal((await api("PATCH", `/chapters/${chapterB.id}`, { content: `<p>${"水".repeat(300)}</p>` })).status, 200)
+
+  const dayHistory = (await api("GET", "/stats/writing/history?range=day")).data
+  assert.equal(dayHistory.range, "day")
+  assert.equal(dayHistory.buckets.length, 30, "按天要看近 30 天")
+  assert.equal(dayHistory.buckets[29].key, new Date().toLocaleDateString("sv-SE"), "最后一天应当是今天（本地日）")
+  assert.ok(dayHistory.total >= 800, "全库合计至少要包含刚写的 800 字")
+  const weekHistory = (await api("GET", "/stats/writing/history?range=week")).data
+  assert.equal(weekHistory.buckets.length, 12, "按周要看近 12 周")
+  const monthHistory = (await api("GET", "/stats/writing/history?range=month")).data
+  assert.equal(monthHistory.buckets.length, 12, "按月要看近 12 个月")
+  assert.match(monthHistory.buckets[11].key, /^\d{4}-\d{2}$/, "月份键是 YYYY-MM")
+  // 必须用本地月：`toISOString()` 是 UTC，月初 08:00 之前（东八区）会算成上个月，
+  // 服务端按本地月落桶，于是每月 1 号早上这条断言必挂。
+  assert.equal(monthHistory.buckets[11].key, new Date().toLocaleDateString("sv-SE").slice(0, 7), "最后一个月份应当是本月")
+
+  const bookHistory = (await api("GET", `/stats/writing/history?range=day&novelId=${historyA.id}`)).data
+  assert.equal(bookHistory.novelId, historyA.id)
+  assert.equal(bookHistory.total, 500, "只看这本书时合计只算这本书")
+  assert.equal(bookHistory.byNovel.length, 0, "选定作品时不重复返回按作品汇总")
+
+  const shares = dayHistory.byNovel
+  const shareA = shares.find((item) => item.id === historyA.id)
+  const shareB = shares.find((item) => item.id === historyB.id)
+  assert.equal(shareA.words7, 500, "近 7 天按作品要能切出来")
+  assert.equal(shareA.wordsAll, 500)
+  assert.equal(shareB.words30, 300, "另一本书也要单独记账")
+  assert.ok(shares[0].words30 >= shares[shares.length - 1].words30, "按作品按近 30 天字数倒序")
+
+  const csv = await call("GET", "/xxzztai/api/stats/writing/export?kind=buckets&range=day")
+  assert.equal(csv.status, 200)
+  assert.match(csv.headers["content-type"], /text\/csv/, "CSV 的 Content-Type 要对")
+  assert.equal(csv.body.charCodeAt(0), 0xfeff, "CSV 要带 UTF-8 BOM，Excel 打开中文才不乱码")
+  assert.match(csv.body, /^\uFEFF日期,字数\r\n/, "按天的表头是「日期,字数」")
+  assert.match(csv.body, new RegExp(`合计,\\d+`), "CSV 末尾要有合计行")
+  assert.ok(decodeURIComponent(csv.headers["content-disposition"]).includes("写作统计-按天"), "文件名要说明导出的是哪种粒度")
+
+  const csvEn = await call("GET", "/xxzztai/api/stats/writing/export?kind=buckets&range=month&locale=en")
+  assert.match(csvEn.body, /^\uFEFFMonth,Words\r\n/, "英文界面导出英文表头")
+
+  const booksCsv = await call("GET", "/xxzztai/api/stats/writing/export?kind=books")
+  assert.match(booksCsv.body, /^\uFEFF作品,近 7 天,近 30 天,累计\r\n/, "按作品汇总的表头")
+  assert.ok(booksCsv.body.includes("历史账本甲"), "按作品汇总要带上书名")
+  assert.ok(decodeURIComponent(booksCsv.headers["content-disposition"]).includes("写作统计-按作品"))
+
+  assert.equal((await api("GET", "/stats/writing/history?novelId=missing-book")).status, 404, "历史视图也要对不存在的作品 404")
+  assert.equal((await api("GET", "/stats/writing/export?novelId=missing-book")).status, 404)
+  assert.equal((await api("DELETE", `/novels/${historyA.id}`)).status, 200)
+  assert.equal((await api("DELETE", `/novels/${historyB.id}`)).status, 200)
+
+  // ---- 年度回顾：整年日历、年度摘要、按年 CSV ----
+  const yearBook = (await api("POST", "/novels", { title: "年度账本" })).data
+  const yearChapter = (await api("POST", "/chapters", { novelId: yearBook.id, title: "第一章" })).data
+  assert.equal((await api("PATCH", `/chapters/${yearChapter.id}`, { content: `<p>${"年".repeat(900)}</p>` })).status, 200)
+
+  const thisYearNum = new Date().getFullYear()
+  const lastYearNum = thisYearNum - 1
+  const yearDb = new DatabaseSync(dbPath)
+  try {
+    const global = yearDb.prepare(
+      "INSERT INTO word_snapshots (date, words, ai_tokens) VALUES (?, ?, 0) ON CONFLICT(date) DO UPDATE SET words = words + excluded.words",
+    )
+    const perBook = yearDb.prepare(
+      "INSERT INTO novel_word_snapshots (date, novel_id, words) VALUES (?, ?, ?) ON CONFLICT(date, novel_id) DO UPDATE SET words = words + excluded.words",
+    )
+    const march = `${lastYearNum}-03-05`
+    const dec = `${lastYearNum}-12-31`
+    global.run(march, 5000)
+    global.run(dec, 2000)
+    perBook.run(march, yearBook.id, 5000)
+    perBook.run(dec, yearBook.id, 2000)
+  } finally {
+    yearDb.close()
+  }
+
+  const thisYearView = (await api("GET", `/stats/writing/history?range=year&novelId=${yearBook.id}`)).data
+  assert.equal(thisYearView.range, "year")
+  assert.ok(thisYearView.review, "按年要带年度摘要")
+  const thisYearDays = (() => {
+    const start = new Date(thisYearNum, 0, 1)
+    const end = new Date(thisYearNum + 1, 0, 1)
+    return Math.round((end - start) / 86400000)
+  })()
+  assert.equal(thisYearView.days.length, thisYearDays, "按年要给整年逐日（含补 0）")
+  assert.equal(thisYearView.days[0].date, `${thisYearNum}-01-01`, "从元旦开始")
+  assert.equal(thisYearView.days[thisYearView.days.length - 1].date, `${thisYearNum}-12-31`, "到除夕结束")
+  assert.equal(thisYearView.review.months.length, 12)
+  assert.equal(thisYearView.review.months[11].key, `${thisYearNum}-12`)
+  assert.equal(thisYearView.review.total, 900, "今年只算今年写的字")
+  assert.equal(thisYearView.review.activeDays, 1)
+  assert.equal(thisYearView.review.bestDay?.key, thisYearView.days.find((day) => day.words > 0)?.date)
+
+  const lastYearView = (await api("GET", `/stats/writing/history?range=year&year=${lastYearNum}&novelId=${yearBook.id}`)).data
+  assert.equal(lastYearView.review.year, lastYearNum)
+  assert.equal(lastYearView.review.total, 7000, "去年要能单独翻出来")
+  assert.equal(lastYearView.review.activeDays, 2)
+  assert.equal(lastYearView.review.bestDay?.key, `${lastYearNum}-03-05`)
+  assert.equal(lastYearView.review.bestMonth?.key, `${lastYearNum}-03`, "最佳月份取该月合计")
+  assert.equal(lastYearView.review.longestStreak, 1, "跨月的两天不算连续")
+  assert.ok(lastYearView.review.availableYears.includes(lastYearNum), "年份切换要能回到去年")
+
+  const clamped = (await api("GET", "/stats/writing/history?range=year&year=2999")).data
+  assert.equal(clamped.review.year, thisYearNum, "未来年份要夹回今年，不给空日历")
+
+  const yearCsv = await call("GET", `/xxzztai/api/stats/writing/export?kind=buckets&range=year&year=${lastYearNum}&novelId=${yearBook.id}`)
+  assert.equal(yearCsv.status, 200)
+  assert.match(yearCsv.body, /^\uFEFF日期,字数\r\n/, "按年的表头也是「日期,字数」")
+  assert.match(yearCsv.body, new RegExp(`${lastYearNum}-03-05,5000`), "按年只导出真正写过的日子")
+  assert.ok(!yearCsv.body.includes(`${lastYearNum}-03-06`), "整年 365 行里的 0 不该刷屏")
+  assert.match(yearCsv.body, /合计,7000/, "按年 CSV 末尾仍有合计")
+  assert.ok(decodeURIComponent(yearCsv.headers["content-disposition"]).includes(`按年-${lastYearNum}年`), "文件名要带年份")
+  assert.equal((await api("DELETE", `/novels/${yearBook.id}`)).status, 200)
+
+  // ---- 字数口径：含标点（与平台后台一致）----
+  const punctBook = (await api("POST", "/novels", { title: "字数口径" })).data
+  const punctChapter = (await api("POST", "/chapters", { novelId: punctBook.id, title: "口径" })).data
+  const punctText = "他停下。风很冷，他没有回头。"
+  const punctSaved = (await api("PATCH", `/chapters/${punctChapter.id}`, { content: `<p>${punctText}</p>` })).data
+  assert.equal(punctSaved.wordCount, Array.from(punctText).length, "字数要把标点算进去")
+  assert.ok(
+    punctSaved.wordCount > punctText.replace(/[^\u4e00-\u9fa5A-Za-z0-9]/g, "").length,
+    "标点必须计进字数，否则口径又退回旧版",
+  )
+  assert.equal((await api("DELETE", `/novels/${punctBook.id}`)).status, 200)
+
+  // ---- 目标提醒：计划线 / 落后 / 临近 / 过期 / 达成 / 停滞 ----
+  const planDay = (offset) => {
+    const date = new Date()
+    date.setDate(date.getDate() + offset)
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`
+  }
+  const planBook = (await api("POST", "/novels", {
+    title: "目标账本",
+    wordGoal: 10000,
+    deadline: planDay(10),
+  })).data
+  assert.equal(planBook.deadline, planDay(10), "截止日期要能随创建写入")
+  const planChapter = (await api("POST", "/chapters", { novelId: planBook.id, title: "第一章" })).data
+  assert.equal((await api("PATCH", `/chapters/${planChapter.id}`, { content: `<p>${"目".repeat(1000)}</p>` })).status, 200)
+
+  // 整页统计的「目标达成」直接读书架汇总：目标、截止日期与字数都要在
+  const shelfSummary = (await api("GET", "/novels")).data.items.find((item) => item.id === planBook.id)
+  assert.equal(shelfSummary.deadline, planDay(10), "书架汇总要带截止日期")
+  assert.equal(shelfSummary.wordGoal, 10000)
+  assert.equal(shelfSummary.wordCount, 1000, "书架汇总的字数是目标达成回顾的依据")
+
+  // 让这本书 10 天前就开始了：总共 20 天，今天应写到一半
+  const planDb = new DatabaseSync(dbPath)
+  try {
+    planDb
+      .prepare("UPDATE novels SET created_at = ? WHERE id = ?")
+      .run(new Date(Date.now() - 10 * 86400000).toISOString(), planBook.id)
+  } finally {
+    planDb.close()
+  }
+
+  const plan = (await api("GET", `/stats/writing?novelId=${planBook.id}`)).data.plan
+  assert.ok(plan, "传 novelId 时要带目标计划")
+  assert.equal(plan.words, 1000)
+  assert.equal(plan.daysLeft, 10, "距截止还有 10 天")
+  assert.equal(plan.expectedWords, 5000, "按天线性推进：20 天写 1 万字，10 天应到 5000")
+  assert.equal(plan.gap, -4000, "实际减应写")
+  assert.equal(plan.status, "behind")
+  assert.equal(plan.perDayNeeded, Math.ceil(9000 / 11), "剩余字数除以剩余天数（含今天）")
+  assert.ok(plan.reminders.some((item) => item.kind === "goal-behind"), "落后计划要提醒")
+  assert.equal(plan.pace7, Math.round(1000 / 7), "作品页日均只看这本书的流水")
+  assert.equal(plan.pace30, Math.round(1000 / 30), "近 30 天同理")
+
+  // 临近截止
+  assert.equal((await api("PATCH", `/novels/${planBook.id}`, { deadline: planDay(3) })).status, 200)
+  const soonPlan = (await api("GET", `/stats/writing?novelId=${planBook.id}`)).data.plan
+  assert.equal(soonPlan.daysLeft, 3)
+  assert.ok(soonPlan.reminders.some((item) => item.kind === "deadline-soon"), "7 天内要提醒截止")
+  assert.ok(soonPlan.reminders.length <= 2, "提醒最多两条，别刷屏")
+
+  // 过期
+  assert.equal((await api("PATCH", `/novels/${planBook.id}`, { deadline: planDay(-1) })).status, 200)
+  const latePlan = (await api("GET", `/stats/writing?novelId=${planBook.id}`)).data.plan
+  assert.equal(latePlan.daysLeft, -1)
+  assert.equal(latePlan.status, "overdue")
+  assert.ok(latePlan.reminders.some((item) => item.kind === "deadline-passed" && item.days === 1), "逾期天数要说清")
+
+  // 达成目标
+  assert.equal((await api("PATCH", `/novels/${planBook.id}`, { wordGoal: 1000 })).status, 200)
+  const donePlan = (await api("GET", `/stats/writing?novelId=${planBook.id}`)).data.plan
+  assert.equal(donePlan.status, "done")
+  assert.equal(donePlan.reminders[0]?.kind, "goal-met")
+
+  // 截止日期校验
+  const badCreateDeadline = await api("POST", "/novels", { title: "坏日期作品", deadline: "2026-02-31" })
+  assert.equal(badCreateDeadline.status, 400, "创建时也要挡掉不存在的日期")
+  assert.match(badCreateDeadline.data.error, /不是一个存在的日期/, "创建时的错误要说清是日期不存在")
+  const badDeadline = await api("PATCH", `/novels/${planBook.id}`, { deadline: "2026/13/01" })
+  assert.equal(badDeadline.status, 400, "格式不对的日期要挡掉")
+  assert.match(badDeadline.data.error, /YYYY-MM-DD/)
+  const fakeDeadline = await api("PATCH", `/novels/${planBook.id}`, { deadline: "2026-02-31" })
+  assert.equal(fakeDeadline.status, 400, "2 月 31 日这种不存在的日期也要挡掉")
+  assert.match(fakeDeadline.data.error, /不是一个存在的日期/)
+
+  // 停滞：没设目标的书停了一周也该提醒
+  const stalledBook = (await api("POST", "/novels", { title: "停滞账本", wordGoal: 0 })).data
+  const stalledDb = new DatabaseSync(dbPath)
+  try {
+    stalledDb
+      .prepare("INSERT INTO novel_word_snapshots (date, novel_id, words) VALUES (?, ?, ?) ON CONFLICT(date, novel_id) DO UPDATE SET words = excluded.words")
+      .run(planDay(-8), stalledBook.id, 500)
+  } finally {
+    stalledDb.close()
+  }
+  const stalledPlan = (await api("GET", `/stats/writing?novelId=${stalledBook.id}`)).data.plan
+  assert.equal(stalledPlan.status, "no-goal")
+  assert.equal(stalledPlan.daysSinceActive, 8, "最近一次动笔是 8 天前")
+  assert.ok(stalledPlan.reminders.some((item) => item.kind === "stalled" && item.days === 8), "一周没写要提醒")
+
+  // ---- 月度小结 ----
+  const recap = (await api("GET", "/stats/writing/history?range=month")).data.recap
+  const nowDate = new Date()
+  const monthKeyNow = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, "0")}`
+  assert.ok(recap, "按月要带本月小结")
+  assert.equal(recap.month, monthKeyNow)
+  assert.equal(recap.daily.length, new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 0).getDate(), "逐日序列要铺满整月")
+  assert.ok(recap.words >= 1000, "本月合计至少要包含刚写的 1000 字")
+  assert.ok(recap.activeDays >= 1)
+  assert.ok(recap.bestDay && recap.bestDay.words >= 1000, "最佳一天取当月最大")
+  assert.ok(recap.bestWeek, "最佳一周要有值")
+  assert.ok(recap.topBooks.some((item) => item.id === planBook.id), "主力作品要能切出来")
+  assert.equal(
+    recap.deltaPercent,
+    recap.prevWords > 0 ? Math.round(((recap.words - recap.prevWords) / recap.prevWords) * 100) : null,
+    "环比 = (本月 - 上月) / 上月；上月为 0 时给 null",
+  )
+
+  // 造上个月的数，验证环比
+  const prevMonth = new Date(nowDate.getFullYear(), nowDate.getMonth() - 1, 1)
+  const prevKey = `${prevMonth.getFullYear()}-${String(prevMonth.getMonth() + 1).padStart(2, "0")}`
+  const recapDb = new DatabaseSync(dbPath)
+  try {
+    recapDb
+      .prepare("INSERT INTO word_snapshots (date, words, ai_tokens) VALUES (?, ?, 0) ON CONFLICT(date) DO UPDATE SET words = words + excluded.words")
+      .run(`${prevKey}-05`, 5000)
+  } finally {
+    recapDb.close()
+  }
+  const recapWithPrev = (await api("GET", "/stats/writing/history?range=month")).data.recap
+  assert.equal(recapWithPrev.prevWords, recap.prevWords + 5000, "上月字数按整月累加")
+  assert.equal(
+    recapWithPrev.deltaPercent,
+    Math.round(((recapWithPrev.words - recapWithPrev.prevWords) / recapWithPrev.prevWords) * 100),
+    "环比按上月整月算",
+  )
+
+  // 按月小结要跟随筛选：选中某本书时不能再给全库数字
+  const bookMonth = (await api("GET", `/stats/writing/history?range=month&novelId=${planBook.id}`)).data.recap
+  assert.equal(bookMonth.words, 1000, "选书后小结只算这本书")
+  assert.equal(bookMonth.topBooks.length, 0, "选书后不再给「主力作品」")
+  assert.ok(recapWithPrev.words > bookMonth.words, "全库合计应当大于单本")
+
+  // CSV 公式注入：书名以 = 开头时不能被 Excel 当公式执行
+  const formulaBook = (await api("POST", "/novels", { title: "=SUM(1,2)" })).data
+  const formulaChapter = (await api("POST", "/chapters", { novelId: formulaBook.id, title: "第一章" })).data
+  assert.equal((await api("PATCH", `/chapters/${formulaChapter.id}`, { content: "<p>一二三</p>" })).status, 200)
+  const formulaCsv = await call("GET", "/xxzztai/api/stats/writing/export?kind=books")
+  assert.ok(formulaCsv.body.includes("'=SUM(1,2)"), "书名里的公式要转义成文本")
+  assert.equal((await api("DELETE", `/novels/${formulaBook.id}`)).status, 200)
+
+  /* ---------- 创作向审核 P0：过期档案不当事、死人说活拦定稿、致命复核不许应用 ---------- */
+  const gateBook = (await api("POST", "/novels", { title: "Gate book" })).data
+  const gateChapters = []
+  for (const title of ["One", "Two", "Three"]) {
+    gateChapters.push((await api("POST", "/chapters", { novelId: gateBook.id, title, content: `<p>${title} scene.</p>` })).data)
+  }
+  const gatePromptAt = async (chapterId) => (await api("POST", "/ai/context", {
+    novelId: gateBook.id,
+    chapterId,
+    context: { includeArchives: true, includeCharacters: true, includeChapterSummaries: 0 },
+  })).data
+  await api("POST", "/archives", {
+    novelId: gateBook.id, chapterId: gateChapters[0].id, chapterSummary: "Dock scene.", generatedBy: "manual",
+    characterStates: [{ name: "Old Chen", state: "在码头清点货物", changes: "" }],
+  })
+  await api("PATCH", `/chapters/${gateChapters[0].id}`, { content: "<p>One scene, rewritten.</p>" })
+  const staleGateArchives = (await api("GET", `/archives?novelId=${gateBook.id}`)).data.items
+  assert.equal(staleGateArchives[0].status, "stale", "改稿后第 1 章档案应过期")
+  const gatePrompt = await gatePromptAt(gateChapters[2].id)
+  assert.match(gatePrompt.text, /已过期，正文此后改过/, "过期档案必须以「待核对」标注进上下文，不能当成本章事实")
+
+  // 第 1 章档案写了死亡，第 2 章档案又让他在集市上活动 → 定稿必须被 409 拦下
+  await api("POST", "/archives", {
+    novelId: gateBook.id, chapterId: gateChapters[0].id, chapterSummary: "Dock scene.", generatedBy: "manual",
+    status: "fresh",
+    characterStates: [{ name: "Old Chen", state: "已死亡（被推下崖）", changes: "" }],
+  })
+  const gateSecondArchive = (await api("POST", "/archives", {
+    novelId: gateBook.id, chapterId: gateChapters[1].id, chapterSummary: "Market scene.", generatedBy: "manual",
+    characterStates: [{ name: "Old Chen", state: "在集市上讨价还价", changes: "" }],
+  })).data
+  const blockedDone = await api("PATCH", `/chapters/${gateChapters[2].id}`, { status: "done" })
+  assert.equal(blockedDone.status, 409, "记了死亡的人又在后续档案里行动时，定稿必须被拦下")
+  assert(blockedDone.body.includes("记忆体检"), "拦截提示要告诉作者去哪儿处理")
+  const gateHealth = (await api("GET", `/novel/${gateBook.id}/health`)).data
+  assert(
+    gateHealth.issues.some((item) => item.code === "DEATH_CONFLICT" && item.severity === "block"),
+    "死讯冲突要以 block 级别进记忆体检",
+  )
+  assert(gateHealth.counts.block > 0, "block 计数不能恒为 0")
+  // 把后续档案改成「已下葬」：他没有再行动，冲突解除，定稿放行
+  await api("PATCH", `/archives/${gateSecondArchive.id}`, {
+    characterStates: [{ name: "Old Chen", state: "已下葬，灵堂设在旧宅", changes: "" }],
+  })
+  assert.equal(
+    (await api("GET", `/novel/${gateBook.id}/health`)).data.counts.block,
+    0,
+    "尸体 / 下葬这类描述不算「又在行动」",
+  )
+  assert.equal((await api("PATCH", `/chapters/${gateChapters[2].id}`, { status: "done" })).status, 200, "冲突清零后应能定稿")
+
+  // 三色灯：标了「致命」的候选在服务端也拒绝应用
+  const gateWitness = (await api("POST", "/characters", { novelId: gateBook.id, name: "目击者" })).data
+  const redRun = await agentRun("Update the witness card", [
+    tool("read", { kind: "character", id: gateWitness.id }),
+    tool("write", { items: [{ kind: "character", id: gateWitness.id, fields: { identity: "码头哨兵" } }] }),
+    reply,
+  ], {}, undefined, gateBook.id)
+  const redChange = redRun.changes[0]
+  assert(redChange, "脚本化写入应产出一个候选")
+  assert.equal((await api("PATCH", `/ai/agent/${redRun.id}`, {
+    op: "verdict", changeId: redChange.id, verdict: "red", novelId: gateBook.id, expectedUpdatedAt: redRun.updatedAt,
+  })).status, 200)
+  const redApply = await api("POST", `/ai/agent/${redRun.id}/apply`, { novelId: gateBook.id, selections: [{ id: redChange.id }] })
+  assert.equal(redApply.status, 409, "复核结论为致命的改动不能被应用")
+  const witnessAfter = (await api("GET", "/characters?novelId=" + gateBook.id)).data.items.find((item) => item.id === gateWitness.id)
+  assert.equal(witnessAfter?.identity, "", "被拒后角色卡不能变")
+
+  // 行为红线：写进角色卡要能落库；有了字段，审校的「红线逐条对照」才有对照物
+  const redLines = ["不会对弱者动手", "不会出卖同伴"]
+  assert.equal((await api("PATCH", `/characters/${gateWitness.id}`, { redLines })).status, 200)
+  const witnessCard = (await api("GET", `/characters?novelId=${gateBook.id}`)).data.items.find((item) => item.id === gateWitness.id)
+  assert.deepEqual(witnessCard?.redLines, redLines, "行为红线要按条落库")
+
+  /* ---------- 章末钩子：类型可校验、旧字符串兼容、连续同型进体检 ---------- */
+  await api("PATCH", `/chapters/${gateChapters[0].id}/blueprint`, {
+    hooks: [{ kind: "suspense", text: "门被推开" }, "旧格式钩子"],
+  })
+  const hookBlueprint = (await api("GET", `/chapters/${gateChapters[0].id}/blueprint`)).data
+  assert.equal(hookBlueprint.hooks[1].kind, "", "旧字符串钩子按「未分类」读入，不硬猜类型")
+  assert.equal(hookBlueprint.hooks[1].text, "旧格式钩子", "旧钩子文本不能丢")
+  await api("PATCH", `/chapters/${gateChapters[1].id}/blueprint`, { hooks: [{ kind: "suspense", text: "铃声又响" }] })
+  await api("PATCH", `/chapters/${gateChapters[2].id}/blueprint`, { hooks: [{ kind: "suspense", text: "有人喊名字" }] })
+  const hookHealth = (await api("GET", `/novel/${gateBook.id}/health`)).data
+  assert(
+    hookHealth.issues.some((item) => item.code === "HOOK_REPEAT"),
+    "连续三章同型钩子要进体检（工具不校验就一定会失守）",
+  )
+  // 换一型就应当解除告警
+  await api("PATCH", `/chapters/${gateChapters[1].id}/blueprint`, { hooks: [{ kind: "twist", text: "来人是死去的旧识" }] })
+  assert(
+    !(await api("GET", `/novel/${gateBook.id}/health`)).data.issues.some((item) => item.code === "HOOK_REPEAT"),
+    "换型后不再报连续同型",
+  )
+
+  /* ---------- 投稿口径与卷纲刻度：落库 + 进上下文 ---------- */
+  await api("PATCH", `/novels/${gateBook.id}`, {
+    platform: "起点中文网",
+    targetReader: "男性向，20–30 岁",
+    benchmarkBooks: ["对标甲书", "对标乙书"],
+    updateFreq: "日更 4000 字",
+  })
+  const gatePromptWithMeta = await gatePromptAt(gateChapters[2].id)
+  assert.match(gatePromptWithMeta.text, /【投稿平台】起点中文网/, "投稿平台要进上下文头部")
+  assert.match(gatePromptWithMeta.text, /【对标作品】对标甲书、对标乙书/, "对标作品要进上下文头部")
+  const gateVolume = (await api("POST", "/volumes", { novelId: gateBook.id, title: "卷一" })).data
+  const gateVolumeOutline = (await api("PATCH", `/outlines/volume/${gateVolume.id}`, {
+    theme: "复仇与代价",
+    gain: "拿到船牌",
+    powerCeiling: "练气三层，越级要折寿",
+    mapChange: "离开雾港，去上游码头",
+  })).data
+  assert.equal(gateVolumeOutline.powerCeiling, "练气三层，越级要折寿", "卷纲实力上限要落库")
+  assert.equal(gateVolumeOutline.theme, "复仇与代价", "卷纲要落卷主题")
+  await api("DELETE", `/novels/${gateBook.id}`)
+
+  /* ---------- 过审扫描：命中给位置、未成年人相关锁定稿、自定义词表生效 ---------- */
+  const riskBook = (await api("POST", "/novels", { title: "Risk book" })).data
+  const riskChapters = []
+  for (const title of ["One", "Two"]) {
+    riskChapters.push((await api("POST", "/chapters", { novelId: riskBook.id, title, content: `<p>${title} scene.</p>` })).data)
+  }
+  await api("PATCH", `/chapters/${riskChapters[0].id}`, { content: "<p>他把尸体肢解，装进麻袋。</p>" })
+  const riskHealth = (await api("GET", `/novel/${riskBook.id}/health`)).data
+  const goreIssue = riskHealth.issues.find((item) => item.code === "COMPLIANCE_RISK")
+  assert(goreIssue, "血腥词要进过审扫描")
+  assert.equal(goreIssue.severity, "warn", "血腥是正常题材，只提醒不锁定稿")
+  assert(
+    goreIssue.details.some((line) => line.includes("肢解") && /第 \d+ 字/.test(line)),
+    "命中必须给到位置（第几字 + 上下文），否则作者没法改",
+  )
+
+  // 未成年人指代与性描写同段 → 法律红线，block 并拦住定稿
+  await api("PATCH", `/chapters/${riskChapters[1].id}`, { content: "<p>那名未成年的少女在巷口被他猥亵。</p>" })
+  const minorIssue = (await api("GET", `/novel/${riskBook.id}/health`)).data.issues.find(
+    (item) => item.code === "COMPLIANCE_RISK" && item.severity === "block",
+  )
+  assert(minorIssue, "未成年人 + 性描写要以 block 进体检")
+  assert.equal(
+    (await api("PATCH", `/chapters/${riskChapters[1].id}`, { status: "done" })).status,
+    409,
+    "未成年人相关风险必须拦住定稿",
+  )
+
+  // 平台回传的退稿词粘进作品设置就参与扫描（退稿后能复盘）
+  await api("PATCH", `/novels/${riskBook.id}`, { complianceWords: ["麻袋"] })
+  const customIssue = (await api("GET", `/novel/${riskBook.id}/health`)).data.issues.find(
+    (item) => item.code === "COMPLIANCE_RISK" && item.details?.some((line) => line.includes("麻袋")),
+  )
+  assert(customIssue, "作品设置里的过审追加词要参与全稿扫描")
+  await api("DELETE", `/novels/${riskBook.id}`)
+
+  /* ---------- 读者数据：相邻章追读差 = 弃书点 ---------- */
+  const readerBook = (await api("POST", "/novels", { title: "Reader book" })).data
+  const readerChapters = []
+  for (const title of ["One", "Two", "Three"]) {
+    readerChapters.push((await api("POST", "/chapters", { novelId: readerBook.id, title, content: `<p>${title} body.</p>` })).data)
+  }
+  assert.equal((await api("PUT", "/reader-metrics", {
+    novelId: readerBook.id, chapterId: readerChapters[0].id, readers: 1000, completionRate: 80, favorites: 120,
+  })).status, 200)
+  await api("PUT", "/reader-metrics", {
+    novelId: readerBook.id, chapterId: readerChapters[1].id, readers: 620, completionRate: 55, favorites: 90,
+  })
+  await api("PUT", "/reader-metrics", {
+    novelId: readerBook.id, chapterId: readerChapters[2].id, readers: 600, completionRate: 70, favorites: 95,
+  })
+  const curve = (await api("GET", `/reader-metrics?novelId=${readerBook.id}`)).data
+  assert.equal(curve.points[1].dropCount, 380, "第 2 章掉了 380 人是相邻两章的追读差")
+  assert.equal(curve.points[1].dropRate, 38, "流失率按上一章追读算")
+  assert.equal(curve.summary.worstChapterId, readerChapters[1].id, "掉得最狠的那一章就是弃书点")
+  assert.equal((await api("PUT", "/reader-metrics", {
+    novelId: readerBook.id, chapterId: readerChapters[0].id, readers: 10, completionRate: 200, favorites: 1,
+  })).status, 400, "完读率超过 100 要被拒绝")
+  // 撤掉中间那章后，第 3 章不能拿第 1 章做比较（中间缺一章，差值没有意义）
+  await api("DELETE", `/reader-metrics?novelId=${readerBook.id}&chapterId=${readerChapters[1].id}`)
+  const curveAfterDelete = (await api("GET", `/reader-metrics?novelId=${readerBook.id}`)).data
+  assert.equal(curveAfterDelete.points[2].dropRate, null, "上一章没有数据时不硬算流失率")
+
+  /* ---------- 发布台账：定稿不等于发布，断更要能被体检发现 ---------- */
+  await api("PATCH", `/novels/${readerBook.id}`, { updateFreq: "日更 4000 字" })
+  await api("PATCH", `/chapters/${readerChapters[0].id}`, { status: "done", publishedAt: "2026-01-01" })
+  await api("PATCH", `/chapters/${readerChapters[1].id}`, { status: "done", publishedAt: "2026-01-02" })
+  await api("PATCH", `/chapters/${readerChapters[2].id}`, { status: "done" })
+  const ledgerHealth = (await api("GET", `/novel/${readerBook.id}/health`)).data
+  assert(
+    ledgerHealth.issues.some((item) => item.code === "PUBLISH_STALE"),
+    "按日更节奏，隔了这么久没发新章要报断更",
+  )
+  const staleIssue = ledgerHealth.issues.find((item) => item.code === "PUBLISH_STALE")
+  assert.equal(staleIssue?.messageParams?.buffer, 1, "台账要把存稿章数一起报出来（1 章已定稿未发布）")
+  assert.equal(staleIssue?.severity, "warn", "断更只提醒，不锁定稿")
+  assert.equal((await api("PATCH", `/chapters/${readerChapters[2].id}`, { publishedAt: "2026/01/03" })).status, 400, "发布日期格式要校验")
+  await api("DELETE", `/novels/${readerBook.id}`)
+
+  assert.equal((await api("DELETE", `/novels/${stalledBook.id}`)).status, 200)
+  assert.equal((await api("DELETE", `/novels/${planBook.id}`)).status, 200)
+
+  console.log(`[dsh-xxzztai] smoke ok (${payload.items.length} novels, volumes, archives, settings restart, model sync, session retry, local edits, blueprint pagination, candidate revisions, stale review, source evidence, partial apply and undo, emergence proposal levels, event anchors and write-back, archive ordering and stale direction, edit impact, archive jobs, epub export, writing stats, writing history and CSV, yearly review, goal reminders and monthly recap, stale-archive injection gate, death-conflict finalize gate, fatal-verdict refusal, typed hooks and repeat detection, submission and volume-outline fields, compliance scan with positions and minor-content gate, reader curve and publish ledger, character red lines, setting assertion clashes and context injection, item ledger holdings and loss gate, chapter seals and drift)`)
 } finally {
   try {
     await rm(dir, { recursive: true, force: true })

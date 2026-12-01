@@ -11,7 +11,6 @@ export const presets: Record<string, TranslateValue> = {
   "章节体检": "Chapter checkup",
   "生成总纲": "Generate story outline",
   "生成卷纲": "Generate volume outline",
-  "生成章纲": "Generate chapter outline",
   "本章摘要": "Chapter summary",
   "角色卡补全": "Complete character card",
   "设定卡补全": "Complete world entry",
@@ -34,7 +33,5 @@ export const presets: Record<string, TranslateValue> = {
   "润色": "Polish",
   "改写": "Rewrite",
   "提取故事档案": "Extract story archive",
-  "涌现推演": "Emergence simulation",
-  "简介": "Synopsis",
   "自定义任务": "Custom task",
 }

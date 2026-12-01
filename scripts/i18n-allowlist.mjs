@@ -120,6 +120,11 @@ export const I18N_ALLOWLIST = [
     reason: "AI 补写的提示词，发给模型。",
   },
   {
+    file: "src/xxzztai/components/outline/BlueprintEditor.tsx",
+    texts: ["请为本章结尾钩子补充 2–3 条，每行一条，格式：类型 - 内容；类型只能是 危机 / 悬念 / 反转 / 期待。内容用短句，不要编号，也不要解释。"],
+    reason: "AI 补写的提示词，发给模型。",
+  },
+  {
     file: "src/xxzztai/components/outline/VolumePanel.tsx",
     texts: ["本卷关键事件", "本卷伏笔计划"],
     reason: "AI 补写时的字段名，发给模型。",
@@ -155,21 +160,11 @@ export const I18N_ALLOWLIST = [
 ]
 
 /**
- * 同一个中文键在不同界面承担不同意思，允许译法不同。
- * 合并会毁掉其中一个语义，所以这里列出来并写清原因；
- * 除这些之外，同一个键只允许一个英文说法（详见 check-i18n.mjs 的 DRIFT 检查）。
+ * 同一个中文键在不同界面承担不同意思时，**不允许**在这里放行两种译法。
+ * 合并会毁掉其中一个语义（例如 `角色` 被 emergence 的 Cast 覆盖，
+ * 侧栏页签就显示 Cast），用户看到的就是错词。
+ * 正确做法：需要另一种译法，就换一个中文源串（如 `关闭` 的开关语义用 `不启用`），
+ * 让两种语义各有自己的键；同一个键全库只保留一个英文说法。
+ * 这个白名单保留只是为了兼容历史，当前为空。
  */
-export const I18N_SEMANTIC_KEY_COLLISIONS = {
-  "角色": "单数（字段）/ 复数（页签）/ Cast（推演）三种语境",
-  "章节": "单数（字段）/ 复数（统计）",
-  "修改": "动作 Edit / 状态标记 Edited",
-  "目标字数": "本章目标（章纲）与全书目标（作品信息）是两个数",
-  "历史": "History（记录）/ Historical（类型名）",
-  "关闭": "关闭对话框 Close / 开关处于关闭 Off",
-  "全部类型": "资料类型 types / 作品类型 genres",
-  "类型": "资料 Type / 作品 Genre",
-  "卷": "静态列名 Volume / 计数复数 volumes",
-  "新增": "动作 Add / 标记 Added",
-  "最新": "排序 Newest / 状态 Up to date",
-  "启用": "状态 Enabled / 动作 Enable",
-};
+export const I18N_SEMANTIC_KEY_COLLISIONS = {};

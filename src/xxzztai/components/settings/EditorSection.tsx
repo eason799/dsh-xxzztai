@@ -155,21 +155,21 @@ export function EditorSection({ settings, update }: EditorSectionProps) {
                   <p className="text-sm text-ink">{tr("显示状态栏")}</p>
                   <p className="mt-0.5 text-xs leading-relaxed text-ink-3">{tr("底部字数、保存状态与章节进度")}</p>
                 </div>
-                <Switch checked={showStatusBar} onChange={(checked) => patch({ showStatusBar: checked })} />
+                <Switch checked={showStatusBar} onChange={(checked) => patch({ showStatusBar: checked })} aria-label={tr("显示状态栏")} />
               </div>
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0">
                   <p className="text-sm text-ink">{tr("显示正文标注")}</p>
                   <p className="mt-0.5 text-xs leading-relaxed text-ink-3">{tr("AI 建议、选中块与批注提示")}</p>
                 </div>
-                <Switch checked={showInlineHints} onChange={(checked) => patch({ showInlineHints: checked })} />
+                <Switch checked={showInlineHints} onChange={(checked) => patch({ showInlineHints: checked })} aria-label={tr("显示正文标注")} />
               </div>
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0">
                   <p className="text-sm text-ink">{tr("界面动效")}</p>
                   <p className="mt-0.5 text-xs leading-relaxed text-ink-3">{tr("面板滑入与按钮过渡动画")}</p>
                 </div>
-                <Switch checked={motionEnabled} onChange={(checked) => patch({ motionEnabled: checked })} />
+                <Switch checked={motionEnabled} onChange={(checked) => patch({ motionEnabled: checked })} aria-label={tr("界面动效")} />
               </div>
             </div>
           </Card>

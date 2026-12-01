@@ -32,11 +32,18 @@ interface VolumeDraft {
   arcGoal: string;
   keyEvents: string[];
   foreshadowPlan: string[];
+  theme: string;
+  gain: string;
+  powerCeiling: string;
+  mapChange: string;
 }
 
 const AI_TARGETS = [
   { value: "arcGoal", label: "本卷目标" },
   { value: "summary", label: "本卷简介与核心冲突" },
+  { value: "theme", label: "卷主题" },
+  { value: "gain", label: "本卷收获" },
+  { value: "powerCeiling", label: "实力上限" },
 ];
 
 function toDraft(outline: VolumeOutline): VolumeDraft {
@@ -45,6 +52,10 @@ function toDraft(outline: VolumeOutline): VolumeDraft {
     arcGoal: outline.arcGoal,
     keyEvents: [...outline.keyEvents],
     foreshadowPlan: [...outline.foreshadowPlan],
+    theme: outline.theme ?? "",
+    gain: outline.gain ?? "",
+    powerCeiling: outline.powerCeiling ?? "",
+    mapChange: outline.mapChange ?? "",
   };
 }
 
@@ -505,6 +516,9 @@ function VolumeOutlineEditor({
   const handleAiAdopt = (text: string, target: string) => {
     if (target === "arcGoal") update("arcGoal", text);
     else if (target === "summary") update("summary", text);
+    else if (target === "theme") update("theme", text);
+    else if (target === "gain") update("gain", text);
+    else if (target === "powerCeiling") update("powerCeiling", text);
   };
 
   return (
@@ -538,6 +552,16 @@ function VolumeOutlineEditor({
         <>
           <Input label={tr("卷名")} value={title} onChange={(event) => setTitle(event.target.value)} placeholder={tr("第一卷 · …")} />
           <AiTextField
+            label="卷主题"
+            field="卷主题"
+            feature="outline-volume"
+            novelId={novelId}
+            value={draft.theme}
+            onChange={(value) => update("theme", value)}
+            rows={2}
+            placeholder={tr("这一卷到底在讲什么：一句话说完，别写成剧情复述。")}
+          />
+          <AiTextField
             label="本卷目标"
             field="本卷目标"
             feature="outline-volume"
@@ -558,9 +582,35 @@ function VolumeOutlineEditor({
             placeholder={tr("核心冲突是什么？情绪怎么走（起—压—扬）？")}
             hint={tr("本卷简介、核心冲突与情绪曲线写在一起；关键事件和伏笔计划在下方单独维护。")}
           />
+          <AiTextField
+            label="本卷收获"
+            field="本卷收获"
+            feature="outline-volume"
+            novelId={novelId}
+            value={draft.gain}
+            onChange={(value) => update("gain", value)}
+            rows={2}
+            placeholder={tr("本卷结束时主角拿到了什么：境界、资源、人脉、情报。")}
+          />
+          <AiTextField
+            label="实力上限"
+            field="实力上限"
+            feature="outline-volume"
+            novelId={novelId}
+            value={draft.powerCeiling}
+            onChange={(value) => update("powerCeiling", value)}
+            rows={2}
+            placeholder={tr("本卷允许触及的最高战力；越级要付什么代价。")}
+            hint={tr("不是不许变强，而是把上限写死：越级必须付代价，下一卷才不会战力崩。")}
+          />
+          <Input
+            label={tr("换地图")}
+            value={draft.mapChange}
+            onChange={(event) => update("mapChange", event.target.value)}
+            placeholder={tr("本卷是否换舞台；旧舞台怎么收尾（留空表示不换）")}
+          />
           <div>
-            <div className="mb-1.5 text-[14px] font-medium text-ink-2">{tr("关键事件")}</div>
-            <StringListEditor
+            <div className="mb-1.5 text-[14px] font-medium text-ink-2">{tr("关键事件")}</div>            <StringListEditor
               items={draft.keyEvents}
               onChange={(items) => update("keyEvents", items)}
               placeholder={tr("按发生顺序写")}

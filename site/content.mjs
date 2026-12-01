@@ -403,7 +403,7 @@ export const pages = {
       note: "Drawn in HTML: not a screenshot, and no AI is connected. Try Keep / Revert.",
       region: "Illustrative preview of the Xxzztai writing desk",
       tabs: ["Contents", "Outline", "Codex", "Archive"],
-      words: "words",
+      words: "characters",
       assistant: "Writing Assistant",
       request: "Make this paragraph more vivid",
       pending: "Changes awaiting review",
@@ -435,11 +435,11 @@ export const pages = {
       kicker: "The desk",
       title: "Chapters, prose and assistant, side by side",
       lede:
-        "A book / volume / chapter tree, autosave with live word counts, focus mode and adjustable typography, in two themes: rice paper and night sail. Notes sit within reach, so you never leave the page.",
+        "A book / volume / chapter tree, autosave with live character counts, focus mode and adjustable typography, in two themes: rice paper and night sail. Notes sit within reach, so you never leave the page.",
       tabsLabel: "Interface screenshots",
       shots: {
         desk: ["Desk", "The three-column desk: contents and notes on the left, prose in the middle, the AI assistant on the right."],
-        shelf: ["Shelf", "The shelf: cover colors, genres and word counts at a glance."],
+        shelf: ["Shelf", "The shelf: cover colors, genres and character counts at a glance."],
         outline: ["Outline", "Chapter outline with coverage and pacing indicators."],
         archive: ["Story archive", "Story archive: chapter summaries, character states, setting changes, timeline and unresolved conflicts."],
         models: ["Models", "Model services, grouped by DSH route."],

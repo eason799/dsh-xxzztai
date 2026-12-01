@@ -1,9 +1,10 @@
 import { bad, handle, ok } from "@/lib/api-utils";
 import { syncHarnessProviders } from "@/lib/ai/model-sync";
+import { baseUrlError } from "@/lib/ai/provider";
 import * as repo from "@/lib/repo";
 import type { ProviderConfig } from "@/lib/types";
 import { isObject, pickEnum, pickFields, readBody, requireString, type FieldSpec } from "@/app/api/_lib/http";
-import { PROVIDER_KINDS, maskProvider } from "@/app/api/_lib/providers";
+import { PROVIDER_KINDS, isMaskedApiKey, maskProvider } from "@/app/api/_lib/providers";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -32,9 +33,13 @@ export const POST = handle(async (request) => {
   if (!name) return bad("服务名称不能为空");
   const input = pickFields<ProviderConfig>(body, PROVIDER_FIELDS);
   const kind = pickEnum(body, "kind", PROVIDER_KINDS, "服务类型");
+  const urlError = baseUrlError(input.baseUrl, kind ?? "deepseek");
+  if (urlError) return bad(urlError);
   if (input.models !== undefined && invalidModels(input.models)) {
     return bad("models 格式不正确，应为 [{ id, label }] 数组");
   }
+  // 掩码值（sk-****）只用于展示，新建时不能当真实 Key 存进去，否则这个服务永远连不上。
+  if (typeof input.apiKey === "string" && isMaskedApiKey(input.apiKey.trim())) delete input.apiKey;
   const created = repo.createProvider({ ...input, name, kind: kind ?? "deepseek" });
   return ok(maskProvider(created), { status: 201 });
 });

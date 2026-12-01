@@ -1,7 +1,7 @@
 import { z } from "zod"
 import * as repo from "@/lib/repo"
 import { extractJson, renderTemplate, resolvePreset } from "@/lib/ai/prompts"
-import { countWords, stripHtml, uid } from "@/lib/ui/cn"
+import { countChars, stripHtml, uid } from "@/lib/ui/cn"
 import type { AiStreamEvent, ContextConfig, Novel } from "@/lib/types"
 import { candidateContext, writerMessages } from "./context"
 import { messageTokens, type Complete } from "./complete"
@@ -63,7 +63,7 @@ export function proseEditor(novel: Novel, request: AgentRequest, config: Context
     const title = mode === "rewrite" && !actualId && !candidate ? input.title ?? `第 ${workspace.chapters.length + proposedNewCount + 1} 章`
       : String(source?.title ?? candidate?.title ?? "")
     if (mode !== "patch" && generations++ >= 6) throw new Error("已达到本轮写作次数上限，请审阅现有候选")
-    const words = (mode === "patch" ? undefined : input.words) ?? (mode === "selection" ? Math.max(1, countWords(proseSelection ?? "")) : 2000)
+    const words = (mode === "patch" ? undefined : input.words) ?? (mode === "selection" ? Math.max(1, countChars(proseSelection ?? "")) : 2000)
     const targetWords = mode === "append" || mode === "rewrite" ? input.words : undefined
     const minimumWords = mode === "append" || mode === "rewrite"
       ? input.minimumWords ?? (targetWords ? Math.ceil(targetWords * 0.85) : undefined) : undefined
@@ -77,7 +77,7 @@ export function proseEditor(novel: Novel, request: AgentRequest, config: Context
     const appendDraft = mode === "append" && priorAppendBase !== undefined ? sourceHtml.slice(appendBase.length) : undefined
     const manuscript=stripHtml(sourceHtml)
     const selectedFrom=request.selectionReference?.from ?? (proseSelection ? manuscript.indexOf(proseSelection) : -1)
-    const writerSource=mode==="append"?{title:source?.title,content:stripHtml(appendBase).slice(-2800),wordCount:countWords(appendBase)}:mode==="selection"?{
+    const writerSource=mode==="append"?{title:source?.title,content:stripHtml(appendBase).slice(-2800),wordCount:countChars(appendBase)}:mode==="selection"?{
       title:source?.title,content:proseSelection,
       ...(proseSelection&&selectedFrom>=0&&manuscript.slice(selectedFrom,selectedFrom+proseSelection.length)===proseSelection?{
         before:manuscript.slice(Math.max(0,selectedFrom-600),selectedFrom),
@@ -90,7 +90,7 @@ export function proseEditor(novel: Novel, request: AgentRequest, config: Context
     let generated: number
     if(mode==="patch") {
       content=editProse(sourceHtml,input.edits)
-      generated=input.edits.reduce((total,edit)=>total+countWords(edit.replacement),0)
+      generated=input.edits.reduce((total,edit)=>total+countChars(edit.replacement),0)
     } else {
       const feature = mode === "append" ? "continue" : mode === "selection" && request.writingPreset !== "continue" ? request.writingPreset : undefined
       const preset = feature && resolvePreset(feature, repo.listPresets(novel.id), undefined, request.locale)
@@ -100,12 +100,20 @@ export function proseEditor(novel: Novel, request: AgentRequest, config: Context
         tail: mode === "append" ? stripHtml(appendBase).slice(-2800) : undefined,
         chapterGoal: actualId ? String((material.get(`blueprint:${actualId}`) as Fields | undefined)?.goal ?? "") : undefined,
       }
-      const writer=writerMessages({style:config.includeStyleGuide?novel.styleGuide:"",customInstruction:config.customInstruction,forbiddenWords:novel.forbiddenWords,materials:[...material.entries()],currentKey:actualId?`chapter:${actualId}`:undefined,current:writerSource,request:request.message,instruction,words,minimumWords,mode,appendDraft,selection:selectedEdit?.fragments,changes:run.changes.filter(c=>c.kind!=="chapter"&&c.state==="pending").map(c=>({kind:c.kind,...c.after})),preset: preset ? {
+      // 对话路径的写手只拿本轮读过的材料；整章写作再补一份「写前提醒」（L0 硬契约 / 正典事件 / 前情摘要），
+      // 与定点任务路径（assembleContext）用同一套分节口径。选区微改不补：那点字用不上，只会白烧预算。
+      const recallChapterId = mode === "append" || mode === "rewrite" ? actualId ?? run.chapterId ?? "" : ""
+      const recall = recallChapterId ? workspace.recall(recallChapterId) : ""
+      const compose=(withRecall:boolean)=>writerMessages({style:config.includeStyleGuide?novel.styleGuide:"",customInstruction:config.customInstruction,forbiddenWords:novel.forbiddenWords,materials:[...material.entries()],currentKey:actualId?`chapter:${actualId}`:undefined,current:writerSource,request:request.message,instruction,words,minimumWords,mode,appendDraft,selection:selectedEdit?.fragments,changes:run.changes.filter(c=>c.kind!=="chapter"&&c.state==="pending").map(c=>({kind:c.kind,...c.after})),preset: preset ? {
         system: renderTemplate(preset.systemPrompt, presetVars),
         user: renderTemplate(preset.userTemplate, presetVars),
-      } : undefined})
+      } : undefined, recall: withRecall ? recall : undefined})
+      const promptTokens=(messages:ReturnType<typeof writerMessages>)=>messages.reduce((total, message) => total + messageTokens(message), 0)
+      let writer=compose(Boolean(recall))
+      // 提醒挤爆预算时先退提醒、再退任务：写手的正文质量可以降，写作任务本身不能因为一份补充说明而失败。
+      if(budget>0&&promptTokens(writer)>budget&&recall) writer=compose(false)
       const temperature = preset ? preset.temperature : undefined
-      if(budget>0&&writer.reduce((total, message) => total + messageTokens(message), 0)>budget) throw new Error("写作材料超过上下文预算，请提高预算或缩小范围")
+      if(budget>0&&promptTokens(writer)>budget) throw new Error("写作材料超过上下文预算，请提高预算或缩小范围")
       const shortWrite = mode === "selection" || words <= 800
       let output=""
       if(selectedEdit) {
@@ -127,7 +135,7 @@ export function proseEditor(novel: Novel, request: AgentRequest, config: Context
             if(replacements.size===result.data.replacements.length && [...replacements.keys()].every(id=>allowed.has(id))) {
               revision={
                 patches:selectedEdit.patches(replacements),
-                words:[...replacements.values()].reduce((total,text)=>total+countWords(text),0),
+                words:[...replacements.values()].reduce((total,text)=>total+countChars(text),0),
               }
               break
             }
@@ -153,18 +161,18 @@ export function proseEditor(novel: Novel, request: AgentRequest, config: Context
           }
           signal?.throwIfAborted()
           const prose = writerPlainText(output)
-          if (countWords(prose) > countWords(best)) best = prose
-          if (!minimumWords || countWords(best) >= minimumWords) break
+          if (countChars(prose) > countChars(best)) best = prose
+          if (!minimumWords || countChars(best) >= minimumWords) break
           if (!attempt && best) {
             writer.push({ role: "assistant", content: best })
             writer.push({ role: "user", content: JSON.stringify({
-              actualWords: countWords(best), minimumWords, targetWords: words,
+              actualWords: countChars(best), minimumWords, targetWords: words,
               instruction: "上一稿没到字数。完整重写上一稿，把已写的场景展开到目标字数。保留作者要求的事实和顺序；只输出这次任务的完整正文，不输出字数或解释。",
             }) })
           }
         }
         if (!best) throw new Error("模型未返回内容")
-        generated = countWords(best)
+        generated = countChars(best)
         content = (mode === "append" ? appendBase : "") + proseHtml(best)
       }
     }
@@ -211,7 +219,7 @@ export function proseEditor(novel: Novel, request: AgentRequest, config: Context
     workspace.chapterPages.delete(change.id)
     if (actualId) workspace.chapterPages.delete(actualId)
     run.preview = ""
-    return { changeId: change.id, title, state: "pending", words: countWords(content), generatedWords: generated,
+    return { changeId: change.id, title, state: "pending", words: countChars(content), generatedWords: generated,
       ...(minimumWords ? { minimumWords, targetWords, mode } : {}) }
   }
 }

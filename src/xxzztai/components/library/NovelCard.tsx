@@ -3,11 +3,12 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BookOpen, Download, Ellipsis, Package, Pencil, PenLine, Trash } from "lucide-react";
+import { BookOpen, Download, Ellipsis, FileDown, Package, Pencil, PenLine, Trash } from "lucide-react";
 import { InkstoneMark } from "@/components/brand/InkstoneMark";
-import { Dropdown, IconButton, useToast } from "@/components/ui/kit";
+import { Dropdown, IconButton, Segmented, Dialog, Button, useToast } from "@/components/ui/kit";
+import { apiPatch, notifyDataChanged } from "@/lib/client/api";
 import { resolveCoverStyle } from "@/lib/cover";
-import { NOVEL_STATUS_LABEL } from "@/lib/types";
+import { NOVEL_STATUS_LABEL, type NovelStatus } from "@/lib/types";
 import { formatRelativeTime, formatWords } from "@/lib/ui/cn";
 import { useT } from "@/lib/i18n";
 import { saveNovelExport } from "./utils";
@@ -50,11 +51,47 @@ export function NovelCard({ novel, onDelete, onEdit }: NovelCardProps) {
       });
     }
   };
+  /** 电子书：目录、卷、章和插图都在包里，导入阅读器即可翻 */
+  const exportBookEpub = async () => {
+    try {
+      const { filename } = await saveNovelExport(novel.id, { title: novel.title, format: "epub" });
+      toast({ title: tr("已导出《{title}》", { title: novel.title }), description: filename, tone: "success" });
+    } catch (cause) {
+      toast({
+        title: tr("导出失败"),
+        description: cause instanceof Error ? cause.message : tr("请稍后再试。"),
+        tone: "error",
+      });
+    }
+  };
   const meta = (
     <>
       {tr("{volumes} 卷 · {chapters} 章", { volumes: novel.volumeCount ?? 0, chapters: novel.chapterCount ?? 0 })}
     </>
   );
+
+  // 卡片菜单直接改状态（文档承诺的能力）：完结由章节完成度自动推导，
+  // 这里只处理作者显式设置的草稿 / 连载 / 归档。
+  const [statusOpen, setStatusOpen] = React.useState(false);
+  const [statusDraft, setStatusDraft] = React.useState<NovelStatus>(novel.status);
+  const applyStatus = async () => {
+    try {
+      await apiPatch<NovelListItem>(`/api/novels/${novel.id}`, { status: statusDraft });
+      notifyDataChanged("novels");
+      toast({ title: tr("状态已更新"), tone: "success" });
+      setStatusOpen(false);
+    } catch (cause) {
+      toast({
+        title: tr("状态更新失败"),
+        description: cause instanceof Error ? cause.message : tr("请稍后再试。"),
+        tone: "error",
+      });
+    }
+  };
+  const statusOptions = (Object.keys(NOVEL_STATUS_LABEL) as NovelStatus[]).map((value) => ({
+    value,
+    label: tr(NOVEL_STATUS_LABEL[value]),
+  }));
 
   return (
     <article className="group relative flex flex-col rounded-lg border border-line bg-surface p-2.5 shadow-xs transition-all duration-200 hover:-translate-y-1 hover:border-line-strong hover:shadow-float">
@@ -114,6 +151,14 @@ export function NovelCard({ novel, onDelete, onEdit }: NovelCardProps) {
                 ]
               : []),
             {
+              label: tr("改状态"),
+              icon: <PenLine className="size-3.5" />,
+              onSelect: () => {
+                setStatusDraft(novel.status);
+                setStatusOpen(true);
+              },
+            },
+            {
               label: tr("作品概览"),
               icon: <BookOpen className="size-3.5" />,
               onSelect: () => {
@@ -129,6 +174,11 @@ export function NovelCard({ novel, onDelete, onEdit }: NovelCardProps) {
               label: tr("导出含插图 ZIP"),
               icon: <Package className="size-3.5" />,
               onSelect: () => void exportBookZip(),
+            },
+            {
+              label: tr("导出 EPUB"),
+              icon: <FileDown className="size-3.5" />,
+              onSelect: () => void exportBookEpub(),
             },
             { separator: true },
             {
@@ -156,6 +206,26 @@ export function NovelCard({ novel, onDelete, onEdit }: NovelCardProps) {
           <span>{novel.updatedAt ? formatRelativeTime(novel.updatedAt) : "—"}</span>
         </div>
       </div>
+
+      <Dialog
+        open={statusOpen}
+        onClose={() => setStatusOpen(false)}
+        title={tr("改作品状态")}
+        description={tr("「已完结」由章节完成度自动推导，无需手动设置；这里选择草稿、连载或归档。")}
+        width={420}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setStatusOpen(false)}>{tr("取消")}</Button>
+            <Button variant="primary" onClick={() => void applyStatus()}>{tr("保存")}</Button>
+          </>
+        }
+      >
+        <Segmented
+          options={statusOptions}
+          value={statusDraft}
+          onChange={(value) => setStatusDraft(value as NovelStatus)}
+        />
+      </Dialog>
     </article>
   );
 }

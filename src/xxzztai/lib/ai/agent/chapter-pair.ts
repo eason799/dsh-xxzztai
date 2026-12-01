@@ -2,7 +2,7 @@ import { ApiError } from "@/lib/api-utils"
 import { splitBlocks } from "@/lib/diff/blocks"
 import * as repo from "@/lib/repo"
 import type { Chapter } from "@/lib/types"
-import { countWords, uid } from "@/lib/ui/cn"
+import { countChars, uid } from "@/lib/ui/cn"
 import type { z } from "zod"
 import { assertChapterTitle, chapterDependencies, chapterPositions, hasChapterConflict, readSavedChapter, reindexChapters } from "./chapter-directory"
 import { sameFields } from "./schema"
@@ -93,7 +93,7 @@ export function stageChapterPair(run: AgentRun, input: Request, observed: Readon
 }
 
 function writeContent(id: string, content: string, title?: string): Chapter {
-  return repo.updateChapter(id, { content, wordCount: countWords(content), ...(title !== undefined && { title }) })
+  return repo.updateChapter(id, { content, wordCount: countChars(content), ...(title !== undefined && { title }) })
 }
 
 export function applyChapterPair(run: AgentRun, change: AgentChange) {

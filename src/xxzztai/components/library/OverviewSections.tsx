@@ -11,11 +11,13 @@ import {
   ListTree,
   PenLine,
   ScrollText,
+  ShieldCheck,
+  Boxes,
   type LucideIcon,
 } from "lucide-react";
 import { Badge, Card, Progress } from "@/components/ui/kit";
 import { LinkPendingIcon } from "@/components/ui/LinkPendingIcon";
-import { CHAPTER_STATUS_LABEL, type Chapter, type ChapterSummary } from "@/lib/types";
+import { CHAPTER_STATUS_LABEL, type Chapter, type ChapterSummary, type WritingNovelForecast, type WritingPlan, type WritingReminder } from "@/lib/types";
 import { useT } from "@/lib/i18n";
 import { cn, formatRelativeTime, formatWords, formatWordsExact } from "@/lib/ui/cn";
 
@@ -66,7 +68,12 @@ export function OverviewStats({
       label: tr("总字数"),
       value: formatWords(totalWords),
       unit: tr("字", { count: totalWords }),
-      hint: todayWords > 0 ? tr("今日 +{words}", { words: formatWords(todayWords) }) : tr("今天还没动笔"),
+      hint:
+        todayWords > 0
+          ? tr("今日 +{words}", { words: formatWords(todayWords) })
+          : todayWords < 0
+            ? tr("今日净减 {words}", { words: formatWords(Math.abs(todayWords)) })
+            : tr("今天还没动笔"),
       icon: PenLine,
       tone: "accent",
     },
@@ -149,7 +156,11 @@ export function ContinueWritingCard({ editorHref, lastChapter, todayWords }: Con
                   words: formatWords(lastChapter.chapter.wordCount),
                 })
               : tr("还没有章节，打开编辑器写下第一句。")}
-            {todayWords > 0 ? tr(" · 今日已写 {words} 字", { words: formatWords(todayWords) }) : ""}
+            {todayWords > 0
+              ? tr(" · 今日已写 {words} 字", { words: formatWords(todayWords) })
+              : todayWords < 0
+                ? tr(" · 今日净减 {words} 字", { words: formatWords(Math.abs(todayWords)) })
+                : ""}
           </p>
         </div>
         <Link
@@ -167,15 +178,80 @@ export function ContinueWritingCard({ editorHref, lastChapter, todayWords }: Con
   );
 }
 
+/* ============================== 写作目标提醒 ============================== */
+
+const REMINDER_TONE: Record<WritingReminder["kind"], string> = {
+  "goal-met": "text-success",
+  "goal-behind": "text-danger",
+  "deadline-passed": "text-danger",
+  "deadline-soon": "text-gold",
+  stalled: "text-ink-3",
+  slowing: "text-ink-3",
+};
+
+/**
+ * 目标提醒：一次最多两条（服务端已经截过）。文案在这里拼，
+ * 服务端只给「差多少字 / 剩几天」这些事实。
+ */
+export function PlanReminders({ plan }: { plan: WritingPlan | null }) {
+  const tr = useT();
+  if (!plan || plan.reminders.length === 0) return null;
+  const text = (reminder: WritingReminder): string => {
+    switch (reminder.kind) {
+      case "goal-met":
+        return tr("目标已达成 · 已写到 {words} 字", { words: formatWords(reminder.words ?? 0) });
+      case "goal-behind":
+        return reminder.perDay
+          ? tr("落后计划 {gap} 字 · 每天补 {perDay} 字才赶得上", {
+              gap: formatWordsExact(reminder.gap ?? 0),
+              perDay: formatWordsExact(reminder.perDay),
+            })
+          : tr("落后计划 {gap} 字", { gap: formatWordsExact(reminder.gap ?? 0) });
+      case "deadline-soon":
+        return reminder.days === 0
+          ? tr("今天是截止日 · 还差 {words} 字", { words: formatWordsExact(reminder.words ?? 0) })
+          : tr("距截止还有 {days} 天 · 还差 {words} 字", {
+              days: reminder.days ?? 0,
+              words: formatWordsExact(reminder.words ?? 0),
+            });
+      case "deadline-passed":
+        return tr("已过截止 {days} 天 · 还差 {words} 字", {
+          days: reminder.days ?? 0,
+          words: formatWordsExact(reminder.words ?? 0),
+        });
+      case "stalled":
+        return tr("已经 {days} 天没动笔了", { days: reminder.days ?? 0 });
+      case "slowing":
+        return tr("近 7 天每天 {words} 字，只有近 30 天（{days} 字/天）的一半", {
+          words: formatWords(reminder.words ?? 0),
+          days: formatWords(reminder.days ?? 0),
+        });
+      default:
+        return "";
+    }
+  };
+  return (
+    <div className="mt-2 space-y-1" role="status">
+      {plan.reminders.map((reminder) => (
+        <p key={reminder.kind} className={cn("text-[10.5px] leading-4", REMINDER_TONE[reminder.kind])}>
+          {text(reminder)}
+        </p>
+      ))}
+    </div>
+  );
+}
+
 /* ============================== 卷进度 ============================== */
 
 export interface VolumeProgressCardProps {
   volumes: { id: string; title: string; chapters: ChapterSummary[] }[];
   looseChapters: ChapterSummary[];
   editorBase: string;
+  /** 每卷待写字数与预估完成（来自 /api/stats/writing 的 novel 段） */
+  forecast?: WritingNovelForecast | null;
 }
 
-export function VolumeProgressCard({ volumes, looseChapters, editorBase }: VolumeProgressCardProps) {
+export function VolumeProgressCard({ volumes, looseChapters, editorBase, forecast }: VolumeProgressCardProps) {
   const tr = useT();
   /** 明细与合计必须同源同精度：各卷用精确字数，合计就是把它们相加，不用再取整一次。 */
   const volumeWords = volumes.reduce(
@@ -198,6 +274,7 @@ export function VolumeProgressCard({ volumes, looseChapters, editorBase }: Volum
           const done = volume.chapters.filter((chapter) => chapter.status === "done").length;
           const words = volume.chapters.reduce((sum, chapter) => sum + chapter.wordCount, 0);
           const percent = chapterCount > 0 ? Math.round((done / chapterCount) * 100) : 0;
+          const eta = forecast?.volumes.find((item) => item.id === volume.id);
           return (
             <div key={volume.id}>
               <div className="flex items-baseline justify-between gap-2">
@@ -212,6 +289,19 @@ export function VolumeProgressCard({ volumes, looseChapters, editorBase }: Volum
                 </span>
               </div>
               <Progress value={percent} max={100} tone={percent === 100 ? "jade" : "accent"} className="mt-1.5" />
+              {eta && eta.remainingWords > 0 ? (
+                <p className="mt-1 text-[10.5px] text-ink-3">
+                  {eta.etaDays != null && eta.etaDate
+                    ? tr("待写 {words} 字 · 约 {days} 天后写完（{date}）", {
+                        words: formatWordsExact(eta.remainingWords),
+                        days: eta.etaDays,
+                        date: eta.etaDate,
+                      })
+                    : tr("待写 {words} 字 · 最近 7 天没有写作记录，估不出日期", {
+                        words: formatWordsExact(eta.remainingWords),
+                      })}
+                </p>
+              ) : null}
             </div>
           );
         })}
@@ -318,6 +408,8 @@ const QUICK_LINKS: { href: (id: string) => string; icon: LucideIcon; title: stri
   { href: (id) => `/editor/${id}?tab=outline`, icon: ListTree, title: "章纲", description: "全书 → 分卷 → 章节" },
   { href: (id) => `/editor/${id}?tab=codex`, icon: BookOpen, title: "设定", description: "角色、世界、伏笔" },
   { href: (id) => `/editor/${id}?tab=archives`, icon: Archive, title: "档案", description: "五块档案与冲突" },
+  { href: (id) => `/novel/${id}/assertions`, icon: ShieldCheck, title: "设定断言", description: "作者钦定，不得矛盾" },
+  { href: (id) => `/novel/${id}/ledger`, icon: Boxes, title: "资料账本", description: "物品持有与章节封存" },
   { href: (id) => `/editor/${id}`, icon: ScrollText, title: "写作", description: "三栏编辑器" },
 ];
 

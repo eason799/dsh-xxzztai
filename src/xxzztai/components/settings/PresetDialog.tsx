@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Save } from "lucide-react";
+import { Copy, Save } from "lucide-react";
 import { Button, Dialog, Input, Select, Slider, Switch, Textarea } from "@/components/ui/kit";
 import { apiPatch, apiPost, notifyDataChanged } from "@/lib/client/api";
 import { getXxzztaiLocale, translateFor, useT } from "@/lib/i18n";
@@ -11,8 +11,11 @@ import { AI_FEATURE_LABEL, type AiFeature, type PromptPreset } from "@/lib/types
 export interface PresetDialogProps {
   open: boolean;
   preset: PromptPreset | null;
+  /** 已有预设名（含内置），复制时用来避开重名 */
+  existingNames?: string[];
   onClose: () => void;
-  onSaved: (preset: PromptPreset) => void;
+  /** copied=true 表示这次保存是「内置预设复制为自定义」，用来区分提示文案 */
+  onSaved: (preset: PromptPreset, copied?: boolean) => void;
 }
 
 interface PresetForm {
@@ -55,10 +58,11 @@ const FEATURE_OPTIONS = (Object.keys(AI_FEATURE_LABEL) as AiFeature[]).map((feat
 }));
 
 /** 新建 / 编辑提示词预设（全局，novelId=null）。 */
-export function PresetDialog({ open, preset, onClose, onSaved }: PresetDialogProps) {
+export function PresetDialog({ open, preset, existingNames, onClose, onSaved }: PresetDialogProps) {
   const tr = useT();
   const [form, setForm] = React.useState<PresetForm>(EMPTY_FORM);
   const [saving, setSaving] = React.useState(false);
+  const [copying, setCopying] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
@@ -66,6 +70,7 @@ export function PresetDialog({ open, preset, onClose, onSaved }: PresetDialogPro
     setForm(formFromPreset(preset));
     setError(null);
     setSaving(false);
+    setCopying(false);
   }, [open, preset]);
 
   const update = <K extends keyof PresetForm>(key: K, value: PresetForm[K]) => {
@@ -107,6 +112,42 @@ export function PresetDialog({ open, preset, onClose, onSaved }: PresetDialogPro
     }
   };
 
+  /**
+   * 内置预设只读，但文档承诺「可复制」。
+   * 复制走新建接口（服务端强制 isBuiltin=false），名称加「（副本）」，
+   * 复制出来后就是普通自定义预设，可以随便改。
+   */
+  const copyToCustom = async () => {
+    const baseName = form.name.trim() || tr("未命名预设");
+    const taken = new Set(existingNames ?? []);
+    let name = `${baseName}${tr("（副本）")}`.slice(0, 60);
+    let index = 2;
+    while (taken.has(name)) {
+      name = `${baseName}${tr("（副本 {n}）", { n: index })}`.slice(0, 60);
+      index += 1;
+    }
+    setCopying(true);
+    setError(null);
+    try {
+      const saved = await apiPost<PromptPreset>("/api/presets", {
+        name,
+        feature: form.feature,
+        modelRole: form.modelRole,
+        temperature: form.temperature,
+        systemPrompt: form.systemPrompt.trim(),
+        userTemplate: form.userTemplate.trim(),
+        enabled: form.enabled,
+        novelId: null,
+      });
+      notifyDataChanged("presets");
+      onSaved(saved, true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : tr("复制失败，请稍后再试。"));
+    } finally {
+      setCopying(false);
+    }
+  };
+
   const isBuiltin = Boolean(preset?.isBuiltin);
 
   return (
@@ -118,10 +159,14 @@ export function PresetDialog({ open, preset, onClose, onSaved }: PresetDialogPro
       width={680}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose} disabled={saving}>
+          <Button variant="ghost" onClick={onClose} disabled={saving || copying}>
             {tr("关闭")}
           </Button>
-          {isBuiltin ? null : (
+          {isBuiltin ? (
+            <Button variant="primary" icon={<Copy className="size-4" />} onClick={copyToCustom} loading={copying}>
+              {tr("复制为自定义预设")}
+            </Button>
+          ) : (
             <Button variant="primary" icon={<Save className="size-4" />} onClick={submit} loading={saving}>
               {tr("保存预设")}
             </Button>

@@ -26,6 +26,9 @@
   --accent-ink: #ffffff;
   --jade: #2f5d62;
   --jade-soft: #dfeae8;
+  /* 角色卡的识别色：紫，与地点（accent）、设定（jade）、公理（emerald）、伏笔（gold）分开。 */
+  --plum: #88718f;
+  --plum-soft: #f0eaf2;
   --gold: #a97f2b;
   --gold-soft: #f3e9d2;
   --danger: #c0392b;
@@ -65,6 +68,8 @@
   --accent-ink: #102333;
   --jade: #8cc4bc;
   --jade-soft: #1f3130;
+  --plum: #baa7c1;
+  --plum-soft: #2a2330;
   --gold: #e0b25a;
   --gold-soft: #2f2918;
   --danger: #ee7a66;
@@ -95,6 +100,8 @@
   --color-accent-ink: var(--accent-ink);
   --color-jade: var(--jade);
   --color-jade-soft: var(--jade-soft);
+  --color-plum: var(--plum);
+  --color-plum-soft: var(--plum-soft);
   --color-gold: var(--gold);
   --color-gold-soft: var(--gold-soft);
   --color-danger: var(--danger);

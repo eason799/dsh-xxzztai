@@ -256,7 +256,7 @@ export function ForeshadowEditor({
   const body = (
     <>
       <CardEditorDocument key={`${open}:${savedId??"new"}`}>
-        <CardEditorHero kind="伏笔" value={draft.title} onChange={value=>update("title",value)} subtitle={subtitle} actions={<Button variant="ghost" size="sm" className="font-semibold text-[#315b80] hover:bg-[#315b80]/[0.07] hover:text-[#20496e] dark:text-[#9dc4e7] dark:hover:bg-[#9dc4e7]/10 dark:hover:text-[#c1dbee]" icon={<Sparkles className="size-3.5"/>} onClick={openAssistant}>{tr("AI 助手")}</Button>}/>
+        <CardEditorHero kind="伏笔" value={draft.title} onChange={value=>update("title",value)} subtitle={subtitle} actions={<Button variant="ghost" size="sm" className="font-semibold text-accent hover:bg-accent/[0.07] hover:text-accent-hover dark:text-accent dark:hover:bg-accent/10 dark:hover:text-accent-hover" icon={<Sparkles className="size-3.5"/>} onClick={openAssistant}>{tr("AI 助手")}</Button>}/>
         <ModelKeyHint />
 
         <EditorSection title="基本信息" hint={tr("一句话让读者记住它，状态决定统计里算不算「未收」；优先级决定推进间隔（主线级 10 章、支线级 15 章、氛围级 30 章）。")}>

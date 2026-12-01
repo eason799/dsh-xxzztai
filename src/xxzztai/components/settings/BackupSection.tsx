@@ -231,7 +231,7 @@ export function BackupSection({ novels, saveSettings, refresh }: BackupSectionPr
         {tr("备份与恢复")}
       </h3>
       <p className="mt-1.5 text-[12px] leading-6 text-ink-2">
-        {tr("备份整个书架和偏好设置，或只带走选定作品的正文、设定、资料和 AI 对话。")}
+        {tr("备份整个书架和偏好设置（含插图图片），或只带走选定作品的正文、设定、资料和 AI 对话。")}
       </p>
       <div className="mt-2.5 flex flex-wrap gap-2">
         <Button variant="secondary" size="sm" icon={<Download className="size-3.5" />} onClick={() => open("export")}>{tr("导出备份")}</Button>
@@ -279,7 +279,7 @@ export function BackupSection({ novels, saveSettings, refresh }: BackupSectionPr
           )}
           {error ? <p role="alert" className="text-[12px] text-danger">{error}</p> : null}
           <p className="rounded-md border border-dashed border-line px-2.5 py-2 text-[11.5px] leading-5 text-ink-3">
-            {tr("备份只含文字、资料与设置，不含插图文件。要连图一起带走，点下面的「连同插图导出 ZIP」：每部作品一本 Markdown，外加它全部插图。")}
+            {tr("备份包含文字、资料、设置和插图图片（总量超过 24MB 时会提示分批导出）。「连同插图导出 ZIP」是给阅读和分享用的：每部作品一本 Markdown，外加它全部插图。")}
           </p>
         </div>
       </Dialog>
@@ -322,6 +322,7 @@ export function BackupSection({ novels, saveSettings, refresh }: BackupSectionPr
                 {preview.scope === "all" ? tr("整库备份") : tr("作品备份")}
                 {" · "}{new Date(preview.createdAt).toLocaleString(locale === "zh" ? "zh-CN" : "en-US")}
                 {" · "}{tr("{count} 部作品", { count: preview.books.length })}
+                {preview.images > 0 ? ` · ${tr("{count} 张插图", { count: preview.images })}` : ""}
                 {preview.includesKeys ? ` · ${tr("含加密 API Key")}` : ""}
               </p>
               {preview.books.length ? (
@@ -332,6 +333,7 @@ export function BackupSection({ novels, saveSettings, refresh }: BackupSectionPr
                       {[
                         tr("{count} 章", { count: book.chapters }),
                         tr("{count} 项资料", { count: book.notes }),
+                        ...(book.images ? [tr("{count} 张插图", { count: book.images })] : []),
                         tr("{count} 个对话", { count: book.conversations }),
                         ...(book.existing ? [tr("书架中已有这部作品")] : []),
                       ].join(" · ")}

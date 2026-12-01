@@ -13,9 +13,10 @@ export interface ImageSectionProps {
   update: (patch: Partial<AppSettings>) => void;
 }
 
-const ASPECTS: IllustrationAspect[] = ["1:1", "3:2", "16:9"];
+const ASPECTS: IllustrationAspect[] = ["1:1", "2:3", "3:2", "16:9"];
 const ASPECT_LABEL: Record<IllustrationAspect, string> = {
   "1:1": "方形",
+  "2:3": "竖幅",
   "3:2": "横幅",
   "16:9": "宽幅",
 };
@@ -188,7 +189,7 @@ export function ImageSection({ settings, update }: ImageSectionProps) {
               {tr("默认关闭：生成成功只留在「本章插图」，看中了再点「插入正文」。打开后生成即写进正文，可在正文里 Ctrl+Z 撤回。")}
             </p>
           </div>
-          <Switch checked={image.autoInsert} onChange={(checked) => patchImage({ autoInsert: checked })} />
+          <Switch checked={image.autoInsert} onChange={(checked) => patchImage({ autoInsert: checked })} aria-label={tr("自动插入插图")} />
         </div>
       </Card>
 

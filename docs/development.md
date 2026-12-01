@@ -21,7 +21,10 @@ npm ci
 | `npm run check` | 清单自检：包名、`cordis.patch.yml`、导出、README 安装命令、产物是否存在 |
 | `npm run check:i18n` | 多语言闸门：词典缺词条、服务端错误串漏译、客户端中文文案漏译都会失败 |
 | `npm run smoke` | 冒烟测试：在临时目录起 HTTP 处理器，验证关键接口 |
-| `npm run test` | 以上四者串起来（build + check + i18n 检查 + smoke） |
+| `npm run lint` | Biome 静态检查（`biome.json` 只开最小规则集：`noExplicitAny`、`noDoubleEquals`、`noConsole`、`useConst`） |
+| `npm run test:e2e` | Playwright 浏览器烟囱：把 `dist/client.js` 挂到假宿主槽位上，验证「挂载 → 取数 → 渲染 → 检索」。CI 用自带 Chromium；本机下载不到时设 `PLAYWRIGHT_CHANNEL=msedge` 借系统浏览器跑 |
+| `npm run test:stats-edge` | 统计/计划/EPUB/CSV 边界回归：临时库里跑删书级联、备份复制、跨月小结、闰年、计划线数学、缺图占位与 CSV 公式注入 |
+| `npm run test` | 以上串起来（lint + typecheck + build + check + i18n + smoke + QA 回归 + 统计边界 + demo / mutate / prompt / 配图比例 + 质量评估）；`test:e2e` 不在其中，单独跑 |
 | `npm pack --dry-run` | 查看安装包文件清单，检查两个 `dist/` 入口和 `cordis.patch.yml` |
 | `npm run reinstall -- <profile>` | 调试已有的拷贝安装，直接替换其插件目录。首次安装使用 DSH CLI |
 
